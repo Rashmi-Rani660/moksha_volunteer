@@ -1,0 +1,45 @@
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import type { RouteProp } from '@react-navigation/native';
+
+export type RootStackParamList = {
+  VideoSplash: undefined;
+  Splash: undefined;
+  LanguageSelect: undefined;
+  Login: undefined;
+  OtpVerify: { mobileNumber?: string } | undefined;
+  Home: undefined;
+  Tasks: { caseId?: string } | undefined;
+  Notifications: undefined;
+  Schedule: undefined;
+  Profile: undefined;
+  HelpSupport: undefined;
+  SystemSettings: undefined;
+  Expenses: { caseId?: string } | undefined;
+  AddExpense: { kind?: 'sewa' | 'individual'; id?: string; caseId?: string } | undefined;
+  PersonalInfo: undefined;
+  DepartmentRole: undefined;
+  Messages: { caseId?: string } | undefined;
+  FamilySupport: undefined;
+  FamilyContacts: { caseId?: string } | undefined;
+  CallHistory: { caseId?: string } | undefined;
+  SharedDocuments: { caseId?: string } | undefined;
+  MyUploads: { caseId?: string } | undefined;
+  LiveStream: { caseId?: string } | undefined;
+  LiveSummary: undefined;
+  /** Either a thread from the Messages list, or a family contact of a case. */
+  Conversation: { threadId?: string; caseId?: string; contactId?: string };
+  TaskDetails: { taskId: string };
+  TaskProgress: { taskId: string; step?: number };
+  TaskSummary: { taskId: string };
+  TaskSubmitted: { taskId: string };
+  TaskResubmitted: { taskId: string };
+  EvidenceCamera: { kind: 'photo' | 'video' | 'document' | 'location' };
+};
+
+export type NavigationProp<T extends keyof RootStackParamList> =
+  NativeStackNavigationProp<RootStackParamList, T>;
+
+export type ScreenRouteProp<T extends keyof RootStackParamList> = RouteProp<
+  RootStackParamList,
+  T
+>;

@@ -1,0 +1,216 @@
+import React from 'react';
+import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import { RootStackParamList } from './types';
+import { VideoSplashScreen } from '../features/auth/screens/VideoSplashScreen';
+import { SplashScreen } from '../features/auth/screens/SplashScreen';
+import { LanguageSelectScreen } from '../features/language/screens/LanguageSelectScreen';
+import { LoginScreen } from '../features/auth/screens/LoginScreen';
+import { OtpVerifyScreen } from '../features/auth/screens/OtpVerifyScreen';
+import { HomeScreen } from '../features/home/screens/HomeScreen';
+import { TasksScreen } from '../features/tasks/screens/TasksScreen';
+import { NotificationsScreen } from '../features/notifications/screens/NotificationsScreen';
+import { ScheduleScreen } from '../features/schedule/screens/ScheduleScreen';
+import { ProfileScreen } from '../features/profile/screens/ProfileScreen';
+import { HelpSupportScreen } from '../features/profile/screens/HelpSupportScreen';
+import { SystemSettingsScreen } from '../features/profile/screens/SystemSettingsScreen';
+import { ExpensesScreen } from '../features/expenses/screens/ExpensesScreen';
+import { AddExpenseScreen } from '../features/expenses/screens/AddExpenseScreen';
+import { DepartmentRoleScreen, PersonalInfoScreen } from '../features/profile/screens/StaffDetailScreen';
+import { MessagesScreen } from '../features/messages/screens/MessagesScreen';
+import { FamilySupportScreen } from '../features/family/screens/FamilySupportScreen';
+import { FamilyContactsScreen } from '../features/family/screens/FamilyContactsScreen';
+import { ConversationScreen } from '../features/family/screens/ConversationScreen';
+import { CallHistoryScreen } from '../features/family/screens/CallHistoryScreen';
+import { SharedDocumentsScreen } from '../features/family/screens/SharedDocumentsScreen';
+import { MyUploadsScreen } from '../features/family/screens/MyUploadsScreen';
+import { LiveStreamScreen } from '../features/family/screens/LiveStreamScreen';
+import { LiveSummaryScreen } from '../features/family/screens/LiveSummaryScreen';
+import { requireCases } from '../features/family/components/RequireCases';
+
+/** Family Support screens that need at least one case; they explain themselves when there is none. */
+const guarded = {
+  FamilySupportScreen: requireCases(FamilySupportScreen),
+  FamilyContactsScreen: requireCases(FamilyContactsScreen),
+  ConversationScreen: requireCases(ConversationScreen),
+  CallHistoryScreen: requireCases(CallHistoryScreen),
+  SharedDocumentsScreen: requireCases(SharedDocumentsScreen),
+  MyUploadsScreen: requireCases(MyUploadsScreen),
+  LiveStreamScreen: requireCases(LiveStreamScreen),
+  LiveSummaryScreen: requireCases(LiveSummaryScreen),
+};
+import { TaskDetailsScreen } from '../features/tasks/screens/TaskDetailsScreen';
+import { TaskProgressScreen } from '../features/tasks/screens/TaskProgressScreen';
+import { TaskSummaryScreen } from '../features/tasks/screens/TaskSummaryScreen';
+import { EvidenceCameraScreen } from '../features/tasks/screens/EvidenceCameraScreen';
+import { TaskResubmittedScreen, TaskSubmittedScreen } from '../features/tasks/screens/TaskSubmittedScreen';
+
+const Stack = createNativeStackNavigator<RootStackParamList>();
+
+export const AuthNavigator: React.FC = () => {
+  return (
+    <Stack.Navigator
+      initialRouteName="VideoSplash"
+      screenOptions={{
+        headerShown: false,
+        animation: 'slide_from_right',
+        contentStyle: { backgroundColor: '#f8fafc' },
+      }}
+    >
+      <Stack.Screen
+        name="VideoSplash"
+        component={VideoSplashScreen}
+        options={{ animation: 'fade' }}
+      />
+      <Stack.Screen
+        name="Splash"
+        component={SplashScreen}
+        options={{ animation: 'fade' }}
+      />
+      <Stack.Screen
+        name="LanguageSelect"
+        component={LanguageSelectScreen}
+        options={{ animation: 'fade' }}
+      />
+      <Stack.Screen
+        name="Login"
+        component={LoginScreen}
+        options={{ animation: 'fade' }}
+      />
+      <Stack.Screen
+        name="OtpVerify"
+        component={OtpVerifyScreen}
+        options={{ animation: 'slide_from_right' }}
+      />
+      <Stack.Screen
+        name="Home"
+        component={HomeScreen}
+        options={{ animation: 'fade' }}
+      />
+      <Stack.Screen
+        name="Tasks"
+        component={TasksScreen}
+        options={{ animation: 'fade' }}
+      />
+      <Stack.Screen
+        name="Notifications"
+        component={NotificationsScreen}
+        options={{ animation: 'fade' }}
+      />
+      <Stack.Screen
+        name="Schedule"
+        component={ScheduleScreen}
+        options={{ animation: 'fade' }}
+      />
+      <Stack.Screen
+        name="Profile"
+        component={ProfileScreen}
+        options={{ animation: 'fade' }}
+      />
+      <Stack.Screen
+        name="HelpSupport"
+        component={HelpSupportScreen}
+        options={{ animation: 'slide_from_right' }}
+      />
+      <Stack.Screen
+        name="SystemSettings"
+        component={SystemSettingsScreen}
+        options={{ animation: 'slide_from_right' }}
+      />
+      <Stack.Screen
+        name="Expenses"
+        component={ExpensesScreen}
+        options={{ animation: 'slide_from_right' }}
+      />
+      <Stack.Screen
+        name="AddExpense"
+        component={AddExpenseScreen}
+        options={{ animation: 'slide_from_right' }}
+      />
+      <Stack.Screen
+        name="PersonalInfo"
+        component={PersonalInfoScreen}
+        options={{ animation: 'slide_from_right' }}
+      />
+      <Stack.Screen
+        name="DepartmentRole"
+        component={DepartmentRoleScreen}
+        options={{ animation: 'slide_from_right' }}
+      />
+      <Stack.Screen
+        name="Messages"
+        component={MessagesScreen}
+        options={{ animation: 'slide_from_right' }}
+      />
+      <Stack.Screen
+        name="FamilySupport"
+        component={guarded.FamilySupportScreen}
+        options={{ animation: 'slide_from_right' }}
+      />
+      <Stack.Screen
+        name="FamilyContacts"
+        component={guarded.FamilyContactsScreen}
+        options={{ animation: 'slide_from_right' }}
+      />
+      <Stack.Screen
+        name="Conversation"
+        component={guarded.ConversationScreen}
+        options={{ animation: 'slide_from_right' }}
+      />
+      <Stack.Screen
+        name="CallHistory"
+        component={guarded.CallHistoryScreen}
+        options={{ animation: 'slide_from_right' }}
+      />
+      <Stack.Screen
+        name="SharedDocuments"
+        component={guarded.SharedDocumentsScreen}
+        options={{ animation: 'slide_from_right' }}
+      />
+      <Stack.Screen
+        name="MyUploads"
+        component={guarded.MyUploadsScreen}
+        options={{ animation: 'slide_from_right' }}
+      />
+      <Stack.Screen
+        name="LiveStream"
+        component={guarded.LiveStreamScreen}
+        options={{ animation: 'slide_from_right' }}
+      />
+      <Stack.Screen
+        name="LiveSummary"
+        component={guarded.LiveSummaryScreen}
+        options={{ animation: 'slide_from_right' }}
+      />
+      <Stack.Screen
+        name="TaskDetails"
+        component={TaskDetailsScreen}
+        options={{ animation: 'slide_from_right' }}
+      />
+      <Stack.Screen
+        name="TaskProgress"
+        component={TaskProgressScreen}
+        options={{ animation: 'slide_from_right' }}
+      />
+      <Stack.Screen
+        name="TaskSummary"
+        component={TaskSummaryScreen}
+        options={{ animation: 'slide_from_right' }}
+      />
+      <Stack.Screen
+        name="TaskSubmitted"
+        component={TaskSubmittedScreen}
+        options={{ animation: 'fade' }}
+      />
+      <Stack.Screen
+        name="TaskResubmitted"
+        component={TaskResubmittedScreen}
+        options={{ animation: 'fade' }}
+      />
+      <Stack.Screen
+        name="EvidenceCamera"
+        component={EvidenceCameraScreen}
+        options={{ animation: 'slide_from_bottom' }}
+      />
+    </Stack.Navigator>
+  );
+};

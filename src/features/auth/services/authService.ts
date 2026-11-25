@@ -1,0 +1,196 @@
+import { apiClient } from '../../../services/api/apiClient';
+import { ENDPOINTS } from '../../../services/api/endpoints';
+import { clearStaff, setStaffFromApi } from '../../profile/staff';
+import { USE_STATIC_DATA } from '../../../services/api/apiClient';
+import { secureStorage } from '../../../services/storage/secureStorage';
+import { navigationRef } from '../../../navigation/ref';
+import { pushNotificationService } from '../../../services/notifications/pushNotificationService';
+
+const SESSION_KEY = 'moksha.session';
+
+/**
+ * Authentication service: staff sign in with a one-time code sent to their registered mobile number.
+ */
+/** What the verify-OTP API returns: JWT tokens and the staff user's details. */
+export interface OtpLoginResult {
+  accessToken: string;
+  refreshToken?: string;
+  user?: Record<string, any>;
+}
+
+class AuthService {
+  /** The login kept in memory and on the phone: tokens and the staff user. */
+  private session: OtpLoginResult | null = null;
+
+  private async persistSession(): Promise<void> {
+    // Static data mode has no real login, so nothing is kept on the phone: the login screen shows every time.
+    if (USE_STATIC_DATA) {
+      return;
+    }
+    if (this.session) {
+      await secureStorage.set(SESSION_KEY, JSON.stringify(this.session));
+    }
+  }
+
+  /**
+   * Staff login step 1: sends the 6-digit OTP (WhatsApp) to the registered mobile number.
+   */
+  async sendOtp(phone: string): Promise<{ message?: string }> {
+    const response = await apiClient.post(ENDPOINTS.AUTH.SEND_OTP, { phone });
+    return { message: response.message };
+  }
+
+  /**
+   * Staff login step 2: verifies the OTP. On success the access token is kept on the API client
+   * so every later request is sent with it, and the tokens and staff details are returned.
+   */
+  async verifyOtp(phone: string, otp: string): Promise<OtpLoginResult> {
+    const response = await apiClient.post<OtpLoginResult>(ENDPOINTS.AUTH.VERIFY_OTP, { phone, otp });
+    const result = response.data;
+    if (!result?.accessToken) {
+      throw { message: response.message || 'Login failed. Please try again.' };
+    }
+    this.session = result;
+    apiClient.setAuthToken(result.accessToken);
+    setStaffFromApi(result.user);
+    // Signed in and heading to Home: a tapped notification can now open the Notifications screen.
+    pushNotificationService.setAppReady(true);
+    // Keep the login on the phone so the app opens straight on Home next time.
+    await this.persistSession();
+    // The verify response only has the basics; load the full profile (photo, department...) now.
+    this.fetchProfile();
+    // Initialize push notifications and sync device FCM token with backend
+    pushNotificationService
+      .init()
+      .then(() => pushNotificationService.syncTokenWithBackend())
+      .catch(() => {});
+    return result;
+  }
+
+  /**
+   * Brings back the login saved on the phone (tokens and staff details).
+   * Returns true when the user is still signed in, so the app can skip the login screens.
+   */
+  async restoreSession(): Promise<boolean> {
+    if (USE_STATIC_DATA) {
+      // Also forget any static login saved by an earlier build.
+      await secureStorage.remove(SESSION_KEY).catch(() => {});
+      return false;
+    }
+    const saved = await secureStorage.get(SESSION_KEY);
+    if (!saved) {
+      return false;
+    }
+    try {
+      const session = JSON.parse(saved) as OtpLoginResult;
+      if (!session?.accessToken) {
+        return false;
+      }
+      this.session = session;
+      apiClient.setAuthToken(session.accessToken);
+      setStaffFromApi(session.user);
+      // Show the saved details at once, then refresh them from the backend in the background.
+      this.fetchProfile();
+      // Initialize push notifications and sync device FCM token with backend
+      pushNotificationService
+      .init()
+      .then(() => pushNotificationService.syncTokenWithBackend())
+      .catch(() => {});
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Loads the signed-in staff member's profile from the backend (GET /users/me): name, photo,
+   * employee ID, department, designation. If the access token has expired it is renewed with the
+   * refresh token and the request is tried once more. Offline or server errors keep the saved details.
+   */
+  async fetchProfile(): Promise<void> {
+    if (!this.session) {
+      return;
+    }
+    try {
+      let response;
+      try {
+        response = await apiClient.get<Record<string, any>>(ENDPOINTS.USERS.ME);
+      } catch (error: any) {
+        if (error?.status === 401 && (await this.refreshTokens())) {
+          response = await apiClient.get<Record<string, any>>(ENDPOINTS.USERS.ME);
+        } else {
+          throw error;
+        }
+      }
+      const profile = response.data;
+      if (profile && this.session) {
+        setStaffFromApi(profile);
+        this.session = { ...this.session, user: profile };
+        await this.persistSession();
+      }
+    } catch {
+      // Keep showing the saved details.
+    }
+  }
+
+  /**
+   * The access token only lasts about 15 minutes; this gets a new one using the refresh token.
+   * If the refresh token itself is no longer valid, the staff member has to log in again.
+   */
+  async refreshTokens(): Promise<boolean> {
+    const refreshToken = this.session?.refreshToken;
+    if (!this.session || !refreshToken) {
+      return false;
+    }
+    try {
+      const response = await apiClient.post<{ accessToken: string; refreshToken?: string }>(
+        ENDPOINTS.AUTH.REFRESH_TOKEN,
+        { refreshToken },
+      );
+      const tokens = response.data;
+      if (!tokens?.accessToken) {
+        return false;
+      }
+      this.session = { ...this.session, accessToken: tokens.accessToken, refreshToken: tokens.refreshToken ?? refreshToken };
+      apiClient.setAuthToken(tokens.accessToken);
+      await this.persistSession();
+      return true;
+    } catch (error: any) {
+      if (error?.status === 400 || error?.status === 401 || error?.status === 403) {
+        await this.expireSession();
+      }
+      return false;
+    }
+  }
+
+  /** The saved login is no longer valid: clear it and send the user to the login screen. */
+  private async expireSession(): Promise<void> {
+    await this.logout();
+    if (navigationRef.isReady()) {
+      navigationRef.reset({ index: 0, routes: [{ name: 'Login' }] });
+    }
+  }
+
+  /**
+   * Terminate active user session
+   */
+  async logout(): Promise<void> {
+    // Tell the backend to revoke the refresh token, so a copy of it cannot be used after sign-out.
+    // Best effort: signing out on the phone must work even offline.
+    const refreshToken = this.session?.refreshToken;
+    if (refreshToken) {
+      await apiClient.post(ENDPOINTS.AUTH.LOGOUT, { refreshToken }).catch(() => undefined);
+    }
+    // Deactivate push notification token on backend and delete local token
+    await pushNotificationService.unregister().catch(() => {});
+    this.session = null;
+    apiClient.setAuthToken(null);
+    clearStaff();
+    await secureStorage.remove(SESSION_KEY);
+  }
+}
+
+export const authService = new AuthService();
+
+// Every API call renews an expired access token through the refresh token before giving up.
+apiClient.setTokenRefresher(() => authService.refreshTokens());
