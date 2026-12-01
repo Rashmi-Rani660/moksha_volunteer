@@ -16,7 +16,31 @@ export interface OtpLoginResult {
   accessToken: string;
   refreshToken?: string;
   user?: Record<string, any>;
+  /** Volunteer record, sent by the /volunteers/auth/* sign-in routes. */
+  volunteer?: Record<string, any> | null;
 }
+
+/** The server has no such route yet (older deployment): use the general /auth route instead. */
+const isMissingRoute = (e: any) =>
+  e?.status === 404 && /route not found/i.test(String(e?.message ?? e?.data?.message ?? ''));
+
+/** Calls the volunteer sign-in route, falling back to the general one on a server without it. */
+const postWithFallback = async <T,>(primary: string, fallback: string, body: Record<string, any>) => {
+  try {
+    return await apiClient.post<T>(primary, body);
+  } catch (e) {
+    if (isMissingRoute(e)) {
+      return apiClient.post<T>(fallback, body);
+    }
+    throw e;
+  }
+};
+
+/** The user plus the volunteer code as the ID shown on Profile. */
+const staffFromResult = (result: OtpLoginResult) =>
+  result.user
+    ? { ...result.user, employeeId: result.user.employeeId ?? result.volunteer?.code }
+    : result.user;
 
 class AuthService {
   /** The login kept in memory and on the phone: tokens and the staff user. */
@@ -36,7 +60,7 @@ class AuthService {
    * Staff login step 1: sends the 6-digit OTP (WhatsApp) to the registered mobile number.
    */
   async sendOtp(phone: string): Promise<{ message?: string }> {
-    const response = await apiClient.post(ENDPOINTS.AUTH.SEND_OTP, { phone });
+    const response = await postWithFallback(ENDPOINTS.VOLUNTEERS.SEND_OTP, ENDPOINTS.AUTH.SEND_OTP, { phone });
     return { message: response.message };
   }
 
@@ -45,14 +69,27 @@ class AuthService {
    * so every later request is sent with it, and the tokens and staff details are returned.
    */
   async verifyOtp(phone: string, otp: string): Promise<OtpLoginResult> {
-    const response = await apiClient.post<OtpLoginResult>(ENDPOINTS.AUTH.VERIFY_OTP, { phone, otp });
-    const result = response.data;
+    const response = await postWithFallback<OtpLoginResult>(ENDPOINTS.VOLUNTEERS.VERIFY_OTP, ENDPOINTS.AUTH.VERIFY_OTP, { phone, otp });
+    return this.completeLogin(response.data, response.message);
+  }
+
+  /**
+   * Volunteer sign-in with a password (POST /volunteers/auth/login): identifier is email or mobile.
+   * Falls back to the general /auth/login on a server that does not have the volunteer route yet.
+   */
+  async loginWithPassword(identifier: string, password: string): Promise<OtpLoginResult> {
+    const response = await postWithFallback<OtpLoginResult>(ENDPOINTS.VOLUNTEERS.LOGIN, ENDPOINTS.AUTH.LOGIN, { identifier, password });
+    return this.completeLogin(response.data, response.message);
+  }
+
+  /** Shared by OTP and password sign-in: keeps the tokens and staff details, starts push. */
+  private async completeLogin(result: OtpLoginResult, message?: string): Promise<OtpLoginResult> {
     if (!result?.accessToken) {
-      throw { message: response.message || 'Login failed. Please try again.' };
+      throw { message: message || 'Login failed. Please try again.' };
     }
     this.session = result;
     apiClient.setAuthToken(result.accessToken);
-    setStaffFromApi(result.user);
+    setStaffFromApi(staffFromResult(result));
     // Signed in and heading to Home: a tapped notification can now open the Notifications screen.
     pushNotificationService.setAppReady(true);
     // Keep the login on the phone so the app opens straight on Home next time.

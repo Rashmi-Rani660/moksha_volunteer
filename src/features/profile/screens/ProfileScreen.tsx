@@ -53,6 +53,8 @@ interface MenuRow {
 const INFO_ROWS: MenuRow[] = [
   { key: 'personal', title: 'Personal Information', subtitle: 'View your basic details', icon: size => <PersonIcon size={size} color={BLUE} />, iconBackground: '#DDE8FA' },
   { key: 'role', title: 'Department & Role', subtitle: 'Your department and designation', icon: size => <BriefcaseIcon size={size} color="#B8760A" />, iconBackground: '#FBEBC4' },
+  { key: 'volunteer', title: 'Volunteer Profile', subtitle: 'Availability, address and preferences', icon: size => <PersonIcon size={size} color="#1B7F3B" />, iconBackground: '#D7EFDD' },
+  { key: 'assignments', title: 'My Assignments', subtitle: 'Cases assigned to you by the office', icon: size => <ClipboardCheckIcon size={size} color={BLUE} />, iconBackground: '#DDE8FA' },
 ];
 
 const LANGUAGE_OPTIONS: Array<{ code: AppLanguage; label: string; a11y: string }> = [
@@ -103,6 +105,14 @@ export const ProfileScreen: React.FC = () => {
     }
     if (row.key === 'role') {
       navigation.navigate('DepartmentRole');
+      return;
+    }
+    if (row.key === 'volunteer') {
+      navigation.navigate('VolunteerProfile');
+      return;
+    }
+    if (row.key === 'assignments') {
+      navigation.navigate('Assignments');
       return;
     }
     if (row.key === 'settings') {

@@ -18,6 +18,9 @@ export type RootStackParamList = {
   AddExpense: { kind?: 'sewa' | 'individual'; id?: string; caseId?: string } | undefined;
   PersonalInfo: undefined;
   DepartmentRole: undefined;
+  VolunteerProfile: undefined;
+  Assignments: undefined;
+  AssignmentDetail: { assignmentId: string };
   Messages: { caseId?: string } | undefined;
   FamilySupport: undefined;
   FamilyContacts: { caseId?: string } | undefined;

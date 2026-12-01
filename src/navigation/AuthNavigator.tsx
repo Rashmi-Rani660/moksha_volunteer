@@ -16,6 +16,9 @@ import { SystemSettingsScreen } from '../features/profile/screens/SystemSettings
 import { ExpensesScreen } from '../features/expenses/screens/ExpensesScreen';
 import { AddExpenseScreen } from '../features/expenses/screens/AddExpenseScreen';
 import { DepartmentRoleScreen, PersonalInfoScreen } from '../features/profile/screens/StaffDetailScreen';
+import { VolunteerProfileScreen } from '../features/volunteer/screens/VolunteerProfileScreen';
+import { AssignmentsScreen } from '../features/volunteer/screens/AssignmentsScreen';
+import { AssignmentDetailScreen } from '../features/volunteer/screens/AssignmentDetailScreen';
 import { MessagesScreen } from '../features/messages/screens/MessagesScreen';
 import { FamilySupportScreen } from '../features/family/screens/FamilySupportScreen';
 import { FamilyContactsScreen } from '../features/family/screens/FamilyContactsScreen';
@@ -129,6 +132,21 @@ export const AuthNavigator: React.FC = () => {
       <Stack.Screen
         name="PersonalInfo"
         component={PersonalInfoScreen}
+        options={{ animation: 'slide_from_right' }}
+      />
+      <Stack.Screen
+        name="VolunteerProfile"
+        component={VolunteerProfileScreen}
+        options={{ animation: 'slide_from_right' }}
+      />
+      <Stack.Screen
+        name="Assignments"
+        component={AssignmentsScreen}
+        options={{ animation: 'slide_from_right' }}
+      />
+      <Stack.Screen
+        name="AssignmentDetail"
+        component={AssignmentDetailScreen}
         options={{ animation: 'slide_from_right' }}
       />
       <Stack.Screen

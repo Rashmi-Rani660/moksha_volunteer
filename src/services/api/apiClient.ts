@@ -11,7 +11,7 @@ import { handleStaticRequest } from './staticApi';
  * Static data mode: no network at all, every request is answered from sample data (see staticApi.ts).
  * Set to false when the real backend is wired in.
  */
-export const USE_STATIC_DATA = true;
+export const USE_STATIC_DATA = false;
 
 export interface ApiResponse<T = any> {
   success: boolean;

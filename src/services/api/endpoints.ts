@@ -21,6 +21,25 @@ export const ENDPOINTS = {
   USERS: {
     /** The signed-in user's full profile: name, photo, employee ID, department, designation. */
     ME: '/users/me',
+    /** PUT: update the signed-in user's name / email. */
+    UPDATE_ME: '/users/me',
+  },
+  VOLUNTEERS: {
+    /** Volunteer-only sign-in (rejects numbers that are not registered volunteers). */
+    SEND_OTP: '/volunteers/auth/send-otp',
+    VERIFY_OTP: '/volunteers/auth/verify-otp',
+    LOGIN: '/volunteers/auth/login',
+    /** GET / PATCH: the volunteer's own record (city, address, skills, preferences, availability). */
+    ME: '/volunteers/me',
+    AVAILABILITY: '/volunteers/me/availability',
+    ASSIGNMENTS: '/volunteers/me/assignments',
+    ASSIGNMENT: (id: string) => `/volunteers/me/assignments/${encodeURIComponent(id)}`,
+    ASSIGNMENT_DOCUMENTS: (id: string) => `/volunteers/me/assignments/${encodeURIComponent(id)}/documents`,
+    ASSIGNMENT_RESPOND: (id: string) => `/volunteers/me/assignments/${encodeURIComponent(id)}/respond`,
+  },
+  SYNC: {
+    /** Sends work saved while offline (expenses, document refs, task steps) in one go. */
+    OFFLINE_BATCH: '/sync/offline-batch',
   },
   SERVICES: {
     LIST: '/services',
