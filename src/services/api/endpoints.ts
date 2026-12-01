@@ -5,7 +5,8 @@
 // export const API_BASE_URL = 'http://192.168.0.128:5003/api/v1';
 // TEMPORARY test build: backend on a laptop through ngrok (changes every time ngrok restarts). NOT for main.
 // export const API_BASE_URL = 'https://mariel-rewarding-nonspuriously.ngrok-free.dev/api/v1';
-export const API_BASE_URL = 'https://api.mokshasewa.org/api/v1';
+// export const API_BASE_URL = 'https://api.mokshasewa.org/api/v1';
+export const API_BASE_URL = 'http://192.168.0.105:5003/api/v1';
 
 export const ENDPOINTS = {
   AUTH: {
