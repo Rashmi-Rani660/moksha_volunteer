@@ -30,14 +30,28 @@ import {
   MessageIcon,
   PinIcon,
 } from '../../tasks/components/TaskIcons';
-import { PhoneIcon } from '../../profile/ProfileIcons';
 import { MegaphoneIcon } from '../../profile/SettingsIcons';
+import { getMyUserId } from '../../profile/staff';
 import { pickEvidence } from '../../tasks/uploads';
 import { initialsOf } from '../data';
-import { useFamilyCases } from '../store';
-import { ChatMessage, clearChat, sendMessage, useChat } from '../chatStore';
-import { logOutgoingCall } from '../calls';
-import { DotsIcon } from '../FamilyIcons';
+import {
+  TeamMessage,
+  loadMessages,
+  markRead,
+  openConversationWith,
+  refreshContacts,
+  sendFile,
+  sendLocation,
+  sendText,
+  sendTyping,
+  usePeerTyping,
+  useTeamContacts,
+  useTeamConversations,
+  usePresence,
+  useTeamMessages,
+  watchPresence,
+} from '../../messages/teamChat';
+import { ROLE_TINT } from '../../messages/components/ContactPicker';
 
 const NAVY = '#082855';
 const BODY = '#3C4F6B';
@@ -93,12 +107,42 @@ const sizeOf = (bytes?: number) => {
   return bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 };
 
-const DoubleTick: React.FC<{ size: number }> = ({ size }) => (
-  <Svg width={size * 1.4} height={size} viewBox="0 0 28 20" fill="none">
-    <Path d="M2 11l5 5L17 4" stroke={BLUE} strokeWidth={2.6} strokeLinecap="round" strokeLinejoin="round" />
-    <Path d="M11 14l2.5 2.5L25 4" stroke={BLUE} strokeWidth={2.6} strokeLinecap="round" strokeLinejoin="round" />
-  </Svg>
-);
+const TICK_GREY = '#8A97AD';
+const TICK_BLUE = '#2F80ED';
+
+/**
+ * WhatsApp-style ticks on my messages: one grey tick = sent (the other person is offline), two grey
+ * ticks = reached their phone, two blue ticks = they read it.
+ */
+const MessageTicks: React.FC<{ size: number; state: 'sent' | 'delivered' | 'read' }> = ({ size, state }) => {
+  const color = state === 'read' ? TICK_BLUE : TICK_GREY;
+  if (state === 'sent') {
+    return (
+      <Svg width={size} height={size} viewBox="0 0 20 20" fill="none">
+        <Path d="M3 11l5 5L17 4" stroke={color} strokeWidth={2.6} strokeLinecap="round" strokeLinejoin="round" />
+      </Svg>
+    );
+  }
+  return (
+    <Svg width={size * 1.4} height={size} viewBox="0 0 28 20" fill="none">
+      <Path d="M2 11l5 5L17 4" stroke={color} strokeWidth={2.6} strokeLinecap="round" strokeLinejoin="round" />
+      <Path d="M11 14l2.5 2.5L25 4" stroke={color} strokeWidth={2.6} strokeLinecap="round" strokeLinejoin="round" />
+    </Svg>
+  );
+};
+
+/** "last seen today at 5:30 PM" / "yesterday at …" / "12 Dec at …". */
+const lastSeenLabel = (at: number, t: (key: string) => string) => {
+  const time = timeOf(at);
+  if (dayKey(at) === dayKey(Date.now())) {
+    return `${t('last seen today at')} ${time}`;
+  }
+  if (dayKey(at) === dayKey(Date.now() - 24 * 60 * 60 * 1000)) {
+    return `${t('last seen yesterday at')} ${time}`;
+  }
+  const date = new Date(at);
+  return `${t('last seen')} ${date.getDate()} ${MONTHS[date.getMonth()]} ${t('at')} ${time}`;
+};
 
 /** Flat map thumbnail with a red pin, so no map SDK is needed. */
 const MapThumb: React.FC<{ width: number; height: number }> = ({ width, height }) => (
@@ -116,19 +160,17 @@ const MapThumb: React.FC<{ width: number; height: number }> = ({ width, height }
   </Svg>
 );
 
-/** Who the chat is with: a family contact (from Family screens) or a thread from the Messages list. */
+/** Who the chat is with: a staff member or volunteer. */
 interface Peer {
   key: string;
   name: string;
   subtitle: string;
-  phone?: string;
   avatar: 'person' | 'team' | 'announcement';
   tint: string;
   tintColor: string;
   initials: string;
   /** Announcements are broadcast only. */
   readOnly?: boolean;
-  caseId?: string;
 }
 
 export const ConversationScreen: React.FC = () => {
@@ -137,25 +179,76 @@ export const ConversationScreen: React.FC = () => {
   const { s, fst: fs, width: screenWidth } = useDesignScale();
   const { t } = useT();
   const insets = useSafeAreaInsets();
-  const cases = useFamilyCases();
+  const me = getMyUserId();
+  const contacts = useTeamContacts();
+  const conversations = useTeamConversations();
+  const [conversationId, setConversationId] = useState(params?.conversationId);
+
+  // The chat comes from the Messages list (conversationId) or from a contact (userId: opened or created here).
+  useEffect(() => {
+    if (conversationId || !params?.userId) {
+      return;
+    }
+    openConversationWith(params.userId)
+      .then(conversation => setConversationId(conversation.id))
+      .catch(error => Alert.alert(t('Could not open the chat'), error?.message ?? t('Please try again.')));
+  }, [conversationId, params?.userId, t]);
+
+  useEffect(() => {
+    if (contacts.length === 0) {
+      refreshContacts().catch(() => {});
+    }
+  }, [contacts.length]);
+
+  const peerPerson = useMemo(
+    () =>
+      conversations.find(item => item.id === conversationId)?.peer ??
+      contacts.find(item => item.id === params?.userId) ??
+      null,
+    [conversations, contacts, conversationId, params?.userId],
+  );
+  const typing = usePeerTyping(conversationId);
+  const peerId = peerPerson?.id ?? params?.userId;
+  const presence = usePresence(peerId);
+  useEffect(() => (peerId ? watchPresence(peerId) : undefined), [peerId]);
 
   const peer: Peer = useMemo(() => {
-    const familyCase = cases.find(item => item.id === params?.caseId) ?? cases[0];
-    const contact = familyCase.contacts.find(item => item.id === params?.contactId) ?? familyCase.contacts[0];
+    const name = peerPerson?.name ?? '';
+    const tint = ROLE_TINT[peerPerson?.role ?? 'staff'];
+    const role = t(peerPerson?.role === 'volunteer' ? 'Volunteer' : 'Staff');
     return {
-      key: contact.id,
-      name: contact.name,
-      subtitle: `${t(contact.relationship)}  •  ${t('Case ID')}: ${familyCase.caseNo}`,
-      phone: contact.phone,
+      key: peerPerson?.id ?? params?.userId ?? '',
+      name,
+      // Like WhatsApp: typing… > online > last seen; the role when we do not know yet.
+      subtitle: typing
+        ? t('typing…')
+        : presence.online
+        ? t('online')
+        : presence.lastSeenAt
+        ? lastSeenLabel(presence.lastSeenAt, t)
+        : [role, peerPerson?.designation].filter(Boolean).join('  •  '),
       avatar: 'person',
-      tint: contact.tint,
-      tintColor: contact.tintColor,
-      initials: initialsOf(contact.name),
-      caseId: familyCase.id,
+      tint: tint.bg,
+      tintColor: tint.color,
+      initials: initialsOf(name),
     };
-  }, [params, cases, t]);
+  }, [peerPerson, params?.userId, typing, presence, t]);
 
-  const messages = useChat(peer.key);
+  const messages = useTeamMessages(conversationId);
+
+  useEffect(() => {
+    if (conversationId) {
+      loadMessages(conversationId).catch(() => {});
+    }
+  }, [conversationId]);
+
+  // Everything on screen counts as read, also messages that arrive while the chat is open.
+  const unreadFromPeer = messages.filter(m => m.senderId !== me && !m.readBy.includes(me)).length;
+  useEffect(() => {
+    if (conversationId && unreadFromPeer > 0) {
+      markRead(conversationId);
+    }
+  }, [conversationId, unreadFromPeer]);
   const [text, setText] = useState('');
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [attachOpen, setAttachOpen] = useState(false);
@@ -185,7 +278,7 @@ export const ConversationScreen: React.FC = () => {
   const attachIcon = Math.min(Math.max(s(96), 54), 78);
 
   const rows = useMemo(() => {
-    const result: Array<{ type: 'day'; key: string; at: number } | { type: 'msg'; key: string; msg: ChatMessage }> = [];
+    const result: Array<{ type: 'day'; key: string; at: number } | { type: 'msg'; key: string; msg: TeamMessage }> = [];
     let lastDay = '';
     messages.forEach(msg => {
       const day = dayKey(msg.at);
@@ -200,42 +293,63 @@ export const ConversationScreen: React.FC = () => {
 
   const open = (url: string) => Linking.openURL(url).catch(() => Alert.alert(t('Unable to open this file.')));
 
+  const failed = (error: unknown) =>
+    Alert.alert(t('Could not send'), (error as { message?: string } | null)?.message || t('Please try again.'));
+
   const send = () => {
     const value = text.trim();
-    if (!value) {
+    if (!value || !conversationId) {
       return;
     }
-    sendMessage(peer.key, { kind: 'text', text: value });
     setText('');
     setEmojiOpen(false);
+    sendText(conversationId, value).catch(error => {
+      setText(value);
+      failed(error);
+    });
   };
 
-  const failed = (error: unknown) =>
-    Alert.alert(t('Upload failed'), error instanceof Error ? error.message : t('Please try again.'));
+  const onType = (value: string) => {
+    setText(value);
+    if (conversationId && value) {
+      sendTyping(conversationId);
+    }
+  };
 
-  const addPhoto = (source: 'camera-system' | 'gallery') =>
-    pickEvidence('photo', source)
-      .then(files => files.forEach(file => sendMessage(peer.key, { kind: 'image', image: file.uri })))
+  /** Photos and files go up one by one; each also shows in the other person's Shared Documents. */
+  const sendPicked = (kind: 'photo' | 'document', source: 'camera-system' | 'gallery' | 'files') =>
+    pickEvidence(kind, source)
+      .then(async files => {
+        for (const file of files) {
+          if (conversationId) {
+            await sendFile(conversationId, {
+              uri: file.uri,
+              name: file.name,
+              type: file.mimeType ?? (kind === 'photo' ? 'image/jpeg' : 'application/octet-stream'),
+            });
+          }
+        }
+      })
       .catch(failed);
 
-  const addDocument = () =>
-    pickEvidence('document', 'files')
-      .then(files =>
-        files.forEach(file => sendMessage(peer.key, { kind: 'file', file: { name: file.name, size: file.size, uri: file.uri } })),
-      )
-      .catch(failed);
+  const addPhoto = (source: 'camera-system' | 'gallery') => sendPicked('photo', source);
+
+  const addDocument = () => sendPicked('document', 'files');
 
   const addLocation = () =>
     pickEvidence('location', 'location')
-      .then(files =>
-        files.forEach(file => {
-          const [lat, lng] = file.uri.replace('geo:', '').split(',');
-          sendMessage(peer.key, {
-            kind: 'location',
-            location: { title: t('My Location'), subtitle: file.name, url: `https://www.google.com/maps?q=${lat},${lng}` },
-          });
-        }),
-      )
+      .then(async files => {
+        for (const file of files) {
+          const [lat, lng] = file.uri.replace('geo:', '').split('?')[0].split(',');
+          if (conversationId) {
+            await sendLocation(conversationId, {
+              title: t('My Location'),
+              subtitle: file.name,
+              url: `https://www.google.com/maps?q=${lat},${lng}`,
+            });
+          }
+        }
+      })
       .catch(failed);
 
   /** Closes the sheet first so the system picker is not covered by the modal. */
@@ -252,23 +366,6 @@ export const ConversationScreen: React.FC = () => {
     { key: 'reply', label: 'Quick Reply', bg: '#FFF1D6', color: '#B26A00', icon: MessageIcon, onPress: afterClose(() => setRepliesOpen(true)) },
   ];
 
-  const openMenu = () =>
-    Alert.alert(peer.name, undefined, [
-      ...(peer.caseId
-        ? [{ text: t('View Details'), onPress: () => navigation.navigate('FamilyContacts', { caseId: peer.caseId }) }]
-        : []),
-      {
-        text: t('Clear Chat'),
-        style: 'destructive' as const,
-        onPress: () =>
-          Alert.alert(t('Clear Chat'), t('Delete all messages in this conversation?'), [
-            { text: t('Cancel'), style: 'cancel' },
-            { text: t('Clear Chat'), style: 'destructive', onPress: () => clearChat(peer.key) },
-          ]),
-      },
-      { text: t('Cancel'), style: 'cancel' },
-    ]);
-
   const renderAvatar = (size: number, fontSize: number) => (
     <View style={[styles.avatar, { width: size, height: size, borderRadius: size / 2, backgroundColor: peer.tint }]}>
       {peer.avatar === 'team' ? (
@@ -283,8 +380,8 @@ export const ConversationScreen: React.FC = () => {
     </View>
   );
 
-  const renderBubble = (msg: ChatMessage) => {
-    const mine = msg.from === 'me';
+  const renderBubble = (msg: TeamMessage) => {
+    const mine = msg.senderId === me;
     const time = (
       <View style={styles.meta}>
         <Text allowFontScaling={false} style={[styles.time, { fontSize: fs(17) }]}>
@@ -292,14 +389,25 @@ export const ConversationScreen: React.FC = () => {
         </Text>
         {mine ? (
           <View style={{ marginLeft: s(6) }}>
-            <DoubleTick size={s(18)} />
+            <MessageTicks
+              size={s(18)}
+              state={
+                msg.readBy.some(id => id !== me) ? 'read' : msg.deliveredTo.some(id => id !== me) ? 'delivered' : 'sent'
+              }
+            />
           </View>
         ) : null}
       </View>
     );
 
     let content: React.ReactNode;
-    if (msg.kind === 'location' && msg.location) {
+    if (msg.removed) {
+      content = (
+        <Text allowFontScaling={false} style={[styles.bubbleText, styles.removed, { fontSize: fs(22) }]}>
+          {t('This file was removed')}
+        </Text>
+      );
+    } else if (msg.kind === 'location' && msg.location) {
       const { title, subtitle, url } = msg.location;
       content = (
         <View>
@@ -328,7 +436,7 @@ export const ConversationScreen: React.FC = () => {
         </View>
       );
     } else if (msg.kind === 'file' && msg.file) {
-      const { name, size, uri } = msg.file;
+      const { name, size, url: uri } = msg.file;
       const ext = (name.split('.').pop() ?? 'FILE').slice(0, 4).toUpperCase();
       content = (
         <TouchableOpacity
@@ -357,8 +465,13 @@ export const ConversationScreen: React.FC = () => {
           </Svg>
         </TouchableOpacity>
       );
-    } else if (msg.kind === 'image' && msg.image) {
-      content = <Image source={{ uri: msg.image }} style={{ width: mediaWidth, height: mediaWidth, borderRadius: s(12) }} resizeMode="cover" />;
+    } else if (msg.kind === 'image' && msg.file) {
+      const uri = msg.file.url;
+      content = (
+        <TouchableOpacity activeOpacity={0.9} onPress={() => open(uri)} accessibilityRole="button" accessibilityLabel={msg.file.name}>
+          <Image source={{ uri }} style={{ width: mediaWidth, height: mediaWidth, borderRadius: s(12) }} resizeMode="cover" />
+        </TouchableOpacity>
+      );
     } else {
       content = (
         <Text allowFontScaling={false} style={[styles.bubbleText, { fontSize: fs(24), lineHeight: fs(32) }]}>
@@ -411,31 +524,6 @@ export const ConversationScreen: React.FC = () => {
             {peer.subtitle}
           </Text>
         </View>
-        {peer.phone ? (
-          <TouchableOpacity
-            onPress={() => {
-              if (peer.caseId) {
-                logOutgoingCall(peer.caseId, peer.key, peer.name);
-              }
-              open(`tel:+91${peer.phone}`);
-            }}
-            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-            accessibilityRole="button"
-            accessibilityLabel={t('Call')}
-            style={{ width: s(54), height: s(56), alignItems: 'center', justifyContent: 'center' }}
-          >
-            <PhoneIcon size={s(32)} color={NAVY} />
-          </TouchableOpacity>
-        ) : null}
-        <TouchableOpacity
-          onPress={openMenu}
-          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-          accessibilityRole="button"
-          accessibilityLabel={t('More options')}
-          style={{ width: s(46), height: s(56), alignItems: 'center', justifyContent: 'center' }}
-        >
-          <DotsIcon size={s(32)} color={NAVY} />
-        </TouchableOpacity>
         </View>
       </View>
 
@@ -499,7 +587,7 @@ export const ConversationScreen: React.FC = () => {
               <TextInput
                 allowFontScaling={false}
                 value={text}
-                onChangeText={setText}
+                onChangeText={onType}
                 placeholder={t('Type a message...')}
                 placeholderTextColor="#8A97AD"
                 multiline
@@ -606,8 +694,10 @@ export const ConversationScreen: React.FC = () => {
                   key={reply}
                   activeOpacity={0.85}
                   onPress={() => {
-                    sendMessage(peer.key, { kind: 'text', text: reply });
                     setRepliesOpen(false);
+                    if (conversationId) {
+                      sendText(conversationId, reply).catch(failed);
+                    }
                   }}
                   accessibilityRole="button"
                   style={[index > 0 && styles.replyDivider, { paddingVertical: s(14) }]}
@@ -661,6 +751,7 @@ const styles = StyleSheet.create({
   bubbleMine: { backgroundColor: MINE },
   bubbleTheirs: { backgroundColor: '#FFFFFF' },
   bubbleText: { fontFamily: typography.fonts.regular, color: NAVY },
+  removed: { fontStyle: 'italic', color: '#8A97AD' },
   meta: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-end', marginTop: 2 },
   time: { fontFamily: typography.fonts.regular, color: BODY },
   mapBox: { overflow: 'hidden' },

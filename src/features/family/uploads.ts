@@ -21,6 +21,7 @@ export interface UploadItem {
   /** Bundled demo picture for files that have no uri. */
   thumb?: 'ghat' | 'ambulance' | 'sunset' | 'poster';
   isShared?: boolean;
+  uploadedBy?: string;
   source?: string;
   taskId?: string;
   taskTitle?: string;
@@ -46,6 +47,7 @@ export const useUploads = (): UploadItem[] => {
         uri: doc.uri,
         durationSec: doc.durationSec,
         isShared: doc.isShared,
+        uploadedBy: doc.uploadedBy ? String(doc.uploadedBy) : undefined,
         source: doc.source,
         taskId: doc.taskId,
         taskTitle: doc.taskTitle,

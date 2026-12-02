@@ -30,7 +30,8 @@ const FIXED_POSITIONS: Record<string, Position> = {
 const TASK_HEADER_ROUTES = ['TaskDetails', 'TaskProgress', 'TaskSummary', 'TaskSubmitted', 'TaskResubmitted'];
 
 /** Screens that never show the music button (the intro video has no soundtrack yet). */
-const HIDDEN_ROUTES = ['VideoSplash'];
+// The chat screen has its own header (name, online / last seen), like WhatsApp: no music button over it.
+const HIDDEN_ROUTES = ['VideoSplash', 'Conversation'];
 
 interface MusicButtonOverlayProps {
   /** Name of the screen currently in front. */

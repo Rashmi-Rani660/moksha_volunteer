@@ -22,6 +22,7 @@ import {
 import { secureStorage } from '../storage/secureStorage';
 import { navigationRef } from '../../navigation/ref';
 import { inAppNotificationBus } from './inAppNotificationBus';
+import { chatToastBus } from './chatToastBus';
 import { alertSound } from './alertSound';
 
 const FCM_TOKEN_STORAGE_KEY = 'moksha.fcm_token';
@@ -42,6 +43,8 @@ class PushNotificationService {
   private appReady = false;
   /** A notification was tapped before the app was ready; open the Notifications screen once it is. */
   private pendingNotificationsOpen = false;
+  /** A team chat notification was tapped before the app was ready; the splash opens that chat. */
+  private pendingChatId: string | null = null;
   /** "View Details" on the native alert while the app was starting; opened by the splash. */
   private pendingAlertData: Record<string, string> | null = null;
 
@@ -175,12 +178,29 @@ class PushNotificationService {
     return pending;
   }
 
+  /** The chat whose notification was tapped while the app was starting. Reading it clears it. */
+  consumePendingChat(): string | null {
+    const id = this.pendingChatId;
+    this.pendingChatId = null;
+    return id;
+  }
+
   /**
-   * A notification in the tray was tapped (app in background or closed). Show the Notifications
-   * screen, where the person taps the item to open its task. While the app is still starting
-   * (video splash) nothing is opened yet: the splash does it right after it reaches Home.
+   * A notification in the tray was tapped (app in background or closed). A team chat message opens
+   * that chat; anything else shows the Notifications screen, where the person taps the item to open
+   * its task. While the app is still starting (video splash) nothing is opened yet: the splash does
+   * it right after it reaches Home.
    */
-  openNotificationsFromTap(): void {
+  openNotificationsFromTap(data?: Record<string, any>): void {
+    if (data?.type === 'team_chat' && data.conversationId) {
+      const conversationId = String(data.conversationId);
+      if (this.appReady && navigationRef.isReady()) {
+        navigationRef.navigate('Conversation', { conversationId });
+      } else {
+        this.pendingChatId = conversationId;
+      }
+      return;
+    }
     if (this.appReady && navigationRef.isReady()) {
       navigationRef.navigate('Notifications');
       return;
@@ -271,6 +291,17 @@ class PushNotificationService {
     this.messageUnsubscribe = onMessage(messaging, async (remoteMessage: RemoteMessage) => {
       console.log('[PushNotification] Foreground notification received:', remoteMessage);
 
+      // Team chat: the chat itself updates live; only a small banner, never the task alert popup.
+      if ((remoteMessage.data as Record<string, string> | undefined)?.type === 'team_chat') {
+        const chat = remoteMessage.data as Record<string, string>;
+        chatToastBus.emit({
+          conversationId: chat.conversationId,
+          title: remoteMessage.notification?.title || chat.title || '',
+          body: remoteMessage.notification?.body || chat.body || '',
+        });
+        return;
+      }
+
       // Update badge / unread counts
       setLocalUnreadCount(getCachedUnreadCount() + 1);
       fetchUnreadCount().catch(() => {});
@@ -292,7 +323,7 @@ class PushNotificationService {
     // 4. Notification opened from background
     this.openAppUnsubscribe = onNotificationOpenedApp(messaging, (remoteMessage: RemoteMessage) => {
       console.log('[PushNotification] Notification opened from background:', remoteMessage);
-      this.openNotificationsFromTap();
+      this.openNotificationsFromTap(remoteMessage.data);
     });
 
     // 5. "View Details" on the native alert popup (app was in background or closed)
@@ -311,7 +342,7 @@ class PushNotificationService {
       .then((remoteMessage: RemoteMessage | null) => {
         if (remoteMessage) {
           console.log('[PushNotification] Notification opened from quit state:', remoteMessage);
-          this.openNotificationsFromTap();
+          this.openNotificationsFromTap(remoteMessage.data);
         }
       })
       .catch((err) => {
@@ -325,6 +356,7 @@ class PushNotificationService {
   async unregister(): Promise<void> {
     this.appReady = false;
     this.pendingNotificationsOpen = false;
+    this.pendingChatId = null;
     try {
       const savedToken = this.currentToken || (await secureStorage.get(FCM_TOKEN_STORAGE_KEY));
       if (savedToken) {

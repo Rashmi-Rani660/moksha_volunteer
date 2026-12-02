@@ -1,6 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { Alert, Image, Linking, Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { useNavigation, useRoute } from '@react-navigation/native';
+import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Video from 'react-native-video';
 import { MainScreenFrame } from '../../../components/layout/MainScreenFrame';
@@ -14,13 +14,13 @@ import { InfoIcon } from '../../profile/ProfileIcons';
 import { DownloadIcon } from '../../profile/SettingsIcons';
 import { pickEvidence } from '../../tasks/uploads';
 import { DocumentsSwitch } from '../components/DocumentsSwitch';
-import { CaseSelector } from '../components/CaseSelector';
 import { DocumentSearchBox } from '../components/DocumentSearchBox';
 import { matchesFileSearch } from '../documentSearch';
 import { useFamilyCases } from '../store';
-import { useRefreshCaseFilesOnFocus } from '../caseFiles';
-import { DocKind, SharedDoc, addSharedDocs, clockLabel, sizeLabel, useSharedDocs } from '../documents';
+import { DocKind, clockLabel, sizeLabel } from '../documents';
 import { ArrowInIcon, ArrowOutIcon, EyeIcon, FamilyIcon, FolderIcon, PlayCircleIcon } from '../FamilyIcons';
+import { SharedItem, TeamPerson, refreshShares, shareFiles, unshareItems, uploadForShare, useShares } from '../../messages/teamChat';
+import { ContactPicker } from '../../messages/components/ContactPicker';
 
 const NAVY = '#082855';
 const BODY = '#3C4F6B';
@@ -39,8 +39,50 @@ const DIRS: Array<{ key: DirKey; label: string }> = [
   { key: 'received', label: 'Received' },
 ];
 
-/** Files the team shared with the family are Sent; files the family shared with us are Received. */
-const dirOf = (doc: SharedDoc): 'sent' | 'received' => (doc.sharedBy === 'Family' ? 'received' : 'sent');
+/** One file on the screen: received from one person, or sent (to one or more people at once). */
+interface SharedDoc {
+  id: string;
+  dir: 'sent' | 'received';
+  source: 'share' | 'chat';
+  kind: DocKind;
+  name: string;
+  size?: number;
+  uri?: string;
+  durationSec?: number;
+  docNo?: string;
+  docKind?: string;
+  docLabel?: string;
+  caseNo?: string;
+  at: number;
+  /** Who sent it (received) or who it went to (sent). */
+  people: TeamPerson[];
+  /** The share rows behind it (one per person), for Unshare. */
+  shares: SharedItem[];
+  demoThumb?: 'ghat' | 'ritual';
+}
+
+const toDoc = (dir: 'sent' | 'received', items: SharedItem[]): SharedDoc => {
+  const first = items[0];
+  return {
+    id: `${dir}-${first.id}`,
+    dir,
+    source: first.source,
+    kind: first.file.kind,
+    name: first.file.name,
+    size: first.file.size,
+    uri: first.file.url,
+    durationSec: first.file.durationSec,
+    docNo: first.file.docNo,
+    docKind: first.file.docKind,
+    docLabel: first.file.docLabel,
+    caseNo: first.caseNo,
+    at: first.at,
+    people: items.map(item => (dir === 'sent' ? item.sharedWith : item.sharedBy)).filter((p): p is TeamPerson => Boolean(p)),
+    shares: items,
+  };
+};
+
+const dirOf = (doc: SharedDoc): 'sent' | 'received' => doc.dir;
 
 const FILTERS: Array<{ key: FilterKey; label: string }> = [
   { key: 'all', label: 'All' },
@@ -88,26 +130,39 @@ export const SharedDocumentsScreen: React.FC = () => {
   const { t } = useT();
   const insets = useSafeAreaInsets();
   const cases = useFamilyCases();
-  const allDocs = useSharedDocs();
-  useRefreshCaseFilesOnFocus();
+  const { received, sent } = useShares();
+  useFocusEffect(
+    useCallback(() => {
+      refreshShares().catch(() => {});
+    }, []),
+  );
 
-  const [caseIndex, setCaseIndex] = useState(Math.max(cases.findIndex(item => item.id === params?.caseId), 0));
+  // Received: one row per share. Sent: the same file sent to several people at once is one row.
+  const allDocs = useMemo(() => {
+    const groups = new Map<string, SharedItem[]>();
+    sent.forEach(item => {
+      const key = `${item.file.url}|${item.source}|${Math.floor(item.at / 60000)}`;
+      groups.set(key, [...(groups.get(key) ?? []), item]);
+    });
+    return [...received.map(item => toDoc('received', [item])), ...Array.from(groups.values()).map(items => toDoc('sent', items))];
+  }, [received, sent]);
+
+  const caseIndex = Math.max(cases.findIndex(item => item.id === params?.caseId), 0);
   const [filter, setFilter] = useState<FilterKey>('all');
   const [dir, setDir] = useState<DirKey>('all');
   const [query, setQuery] = useState('');
   const [boxWidth, setBoxWidth] = useState(Math.min(screenWidth, MAX_CONTENT_WIDTH));
   const [viewing, setViewing] = useState<SharedDoc | null>(null);
+  /** Files uploaded and waiting for the people to share them with. */
+  const [pending, setPending] = useState<Awaited<ReturnType<typeof uploadForShare>>[] | null>(null);
+  const [busy, setBusy] = useState(false);
   const compact = boxWidth < COMPACT_WIDTH;
 
   const current = cases[caseIndex];
-  // This case's files that match the search box; the Sent / Received / type counts all follow it.
+  // Files that match the search box; the Sent / Received / type counts all follow it.
   const docs = useMemo(
-    () =>
-      allDocs
-        .filter(doc => doc.caseId === current?.id || doc.caseId === current?.caseNo)
-        .filter(doc => matchesFileSearch(doc, query))
-        .sort((a, b) => b.at - a.at),
-    [allDocs, current?.id, current?.caseNo, query],
+    () => allDocs.filter(doc => matchesFileSearch(doc, query)).sort((a, b) => b.at - a.at),
+    [allDocs, query],
   );
 
   const dirCounts: Record<DirKey, number> = {
@@ -147,32 +202,63 @@ export const SharedDocumentsScreen: React.FC = () => {
     // Picker errors are Errors; a refusal from the server (e.g. an inappropriate image) is a plain object with its message.
     Alert.alert(t('Upload failed'), (error as { message?: string } | null)?.message || t('Please try again.'));
 
-  const shareFiles = (kind: DocKind, source: 'gallery' | 'files' | 'camera-system') => {
+  /** Picks files, uploads them, then asks who to share them with. */
+  const pickAndUpload = (kind: DocKind, source: 'gallery' | 'files' | 'camera-system') => {
     const evidenceKind = kind === 'document' ? 'document' : kind === 'video' ? 'video' : 'photo';
     pickEvidence(evidenceKind, source)
-      .then(files => {
+      .then(async files => {
         if (files.length === 0) {
           return;
         }
-        return addSharedDocs(
-          files.map(file => ({
-            caseId: current.id,
-            kind: file.mimeType?.startsWith('video/') ? 'video' : kind,
-            name: file.name,
-            size: file.size,
-            uri: file.uri,
-          })),
-        ).then(() => setFilter('all'));
+        setBusy(true);
+        const uploaded = [];
+        for (const file of files) {
+          uploaded.push(
+            await uploadForShare({
+              uri: file.uri,
+              name: file.name,
+              type: file.mimeType ?? (kind === 'document' ? 'application/octet-stream' : kind === 'video' ? 'video/mp4' : 'image/jpeg'),
+            }),
+          );
+        }
+        setPending(uploaded);
       })
-      .catch(failed);
+      .catch(failed)
+      .finally(() => setBusy(false));
+  };
+
+  const shareWith = (people: TeamPerson[]) => {
+    const files = pending ?? [];
+    setPending(null);
+    shareFiles(files, people.map(person => person.id))
+      .then(() => {
+        setDir('sent');
+        setFilter('all');
+      })
+      .catch(error => Alert.alert(t('Could not share'), error?.message ?? t('Please try again.')));
+  };
+
+  /** Takes a sent file back from one person or from everyone it went to. */
+  const askUnshare = (doc: SharedDoc) => {
+    const run = (items: SharedItem[]) =>
+      unshareItems(items.map(item => item.id)).catch(error => Alert.alert(t('Could not unshare'), error?.message ?? t('Please try again.')));
+    Alert.alert(t('Unshare'), doc.name, [
+      ...(doc.shares.length > 1 ? [{ text: t('Everyone'), style: 'destructive' as const, onPress: () => run(doc.shares) }] : []),
+      ...doc.shares.map(item => ({
+        text: item.sharedWith?.name ?? t('Unknown'),
+        style: 'destructive' as const,
+        onPress: () => run([item]),
+      })),
+      { text: t('Cancel'), style: 'cancel' as const },
+    ]);
   };
 
   const chooseShare = () =>
     Alert.alert(t('Share Document'), undefined, [
-      { text: t('Document'), onPress: () => shareFiles('document', 'files') },
-      { text: t('Photo'), onPress: () => shareFiles('photo', 'gallery') },
-      { text: t('Video'), onPress: () => shareFiles('video', 'gallery') },
-      { text: t('Camera'), onPress: () => shareFiles('photo', 'camera-system') },
+      { text: t('Document'), onPress: () => pickAndUpload('document', 'files') },
+      { text: t('Photo'), onPress: () => pickAndUpload('photo', 'gallery') },
+      { text: t('Video'), onPress: () => pickAndUpload('video', 'gallery') },
+      { text: t('Camera'), onPress: () => pickAndUpload('photo', 'camera-system') },
       { text: t('Cancel'), style: 'cancel' },
     ]);
 
@@ -247,9 +333,16 @@ export const SharedDocumentsScreen: React.FC = () => {
           >
             {received ? <ArrowInIcon size={s(22)} color={GREEN} /> : <ArrowOutIcon size={s(22)} color={BLUE} />}
             <Text allowFontScaling={false} numberOfLines={1} style={[styles.dirText, { fontSize: fs(17), marginLeft: s(6), color: received ? GREEN : BLUE }]}>
-              {received ? t('Received from Family') : t('Sent to Family')}
+              {received
+                ? `${t('From')} ${doc.people.map(p => p.name).join(', ')}`
+                : `${t('To')} ${doc.people.map(p => p.name).join(', ')}`}
             </Text>
           </View>
+          {doc.source === 'chat' || doc.caseNo ? (
+            <Text allowFontScaling={false} numberOfLines={1} style={[styles.meta, { fontSize: fs(17), marginTop: s(3) }]}>
+              {[doc.source === 'chat' ? t('From chat') : '', doc.caseNo ?? ''].filter(Boolean).join('  •  ')}
+            </Text>
+          ) : null}
           {compact ? (
             <Text allowFontScaling={false} style={[styles.meta, { fontSize: fs(17), marginTop: s(2) }]}>
               {dateOf(doc.at)}  {timeOf(doc.at)}
@@ -285,6 +378,19 @@ export const SharedDocumentsScreen: React.FC = () => {
           >
             <DownloadIcon size={s(30)} color={NAVY} />
           </TouchableOpacity>
+          {!received ? (
+            <TouchableOpacity
+              activeOpacity={0.85}
+              onPress={() => askUnshare(doc)}
+              accessibilityRole="button"
+              accessibilityLabel={t('Unshare')}
+              style={[styles.round, styles.unshare, { width: s(56), height: s(56), borderRadius: s(28) }]}
+            >
+              <Text allowFontScaling={false} style={[styles.unshareText, { fontSize: fs(26) }]}>
+                ×
+              </Text>
+            </TouchableOpacity>
+          ) : null}
         </View>
       </View>
     );
@@ -295,20 +401,11 @@ export const SharedDocumentsScreen: React.FC = () => {
       hideGreeting
       onBack={() => navigation.goBack()}
       title={t('Documents')}
-      subtitle={t('View and share documents with the family')}
+      subtitle={t('Share documents with staff and volunteers')}
       active="home"
     >
       <View style={styles.content} onLayout={event => setBoxWidth(event.nativeEvent.layout.width)}>
         <DocumentsSwitch active="shared" caseId={current.id} />
-        <CaseSelector initiallyPicked={Boolean(params?.caseId)}
-          cases={cases}
-          selectedIndex={caseIndex}
-          onSelect={index => {
-            setCaseIndex(index);
-            setFilter('all');
-          }}
-          compact={compact}
-        />
 
         <DocumentSearchBox value={query} onChange={setQuery} />
 
@@ -394,12 +491,13 @@ export const SharedDocumentsScreen: React.FC = () => {
           <TouchableOpacity
             activeOpacity={0.85}
             onPress={chooseShare}
+            disabled={busy}
             accessibilityRole="button"
-            style={[styles.shareButton, { height: s(70), borderRadius: s(35), paddingHorizontal: s(36) }]}
+            style={[styles.shareButton, busy && styles.busy, { height: s(70), borderRadius: s(35), paddingHorizontal: s(36) }]}
           >
             <PlusIcon size={s(30)} color="#FFFFFF" />
             <Text allowFontScaling={false} numberOfLines={1} style={[styles.shareText, { fontSize: fs(25), marginLeft: s(10) }]}>
-              {t('Share Document')}
+              {busy ? t('Uploading…') : t('Share Document')}
             </Text>
           </TouchableOpacity>
         </View>
@@ -412,12 +510,12 @@ export const SharedDocumentsScreen: React.FC = () => {
               {t('Document Access')}
             </Text>
             <Text allowFontScaling={false} style={[styles.meta, { fontSize: fs(19), marginTop: s(2) }]}>
-              {t('These documents are shared with the {family} and assigned team members.', { family: t(current.family) })}
+              {t('Only the people you share with, and the office, can see these files.')}
             </Text>
           </View>
           <TouchableOpacity
             hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-            onPress={() => Alert.alert(t('Document Access'), t('Only the family of this case and the assigned team can see these files.'))}
+            onPress={() => Alert.alert(t('Document Access'), t('Only the people you share with, and the office, can see these files.'))}
             accessibilityRole="button"
             accessibilityLabel={t('More options')}
             style={{ marginLeft: s(8) }}
@@ -426,6 +524,16 @@ export const SharedDocumentsScreen: React.FC = () => {
           </TouchableOpacity>
         </View>
       </View>
+
+      {/* Who to share the uploaded files with */}
+      <ContactPicker
+        visible={pending !== null}
+        title={t('Share with')}
+        multiple
+        confirmLabel={t('Share')}
+        onClose={() => setPending(null)}
+        onDone={shareWith}
+      />
 
       {/* Photo / video viewer */}
       <Modal visible={viewing !== null} transparent animationType="fade" onRequestClose={() => setViewing(null)}>
@@ -506,6 +614,9 @@ const styles = StyleSheet.create({
   shareWrap: { alignItems: 'center' },
   shareButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', backgroundColor: NAVY },
   shareText: { fontFamily: typography.fonts.bold, color: '#FFFFFF' },
+  busy: { opacity: 0.6 },
+  unshare: { backgroundColor: '#FDECEC', borderColor: '#F5C2C2' },
+  unshareText: { fontFamily: typography.fonts.bold, color: '#D32F2F', lineHeight: 30 },
   access: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#F2F6FC', borderWidth: 1, borderColor: '#E1E8F4' },
   accessTitle: { fontFamily: typography.fonts.bold, color: NAVY },
   viewer: { flex: 1, backgroundColor: '#000', alignItems: 'center', justifyContent: 'center' },

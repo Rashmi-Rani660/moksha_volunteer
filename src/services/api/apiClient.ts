@@ -124,6 +124,11 @@ class ApiClient {
     return this.refreshing;
   }
 
+  /** The signed-in access token (for the chat socket), or null. */
+  public getAuthToken(): string | null {
+    return this.authToken;
+  }
+
   public hasAuthToken(): boolean {
     return this.authToken !== null;
   }

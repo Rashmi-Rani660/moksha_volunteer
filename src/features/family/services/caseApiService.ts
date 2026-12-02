@@ -66,6 +66,8 @@ export interface ApiCaseDocument {
   status?: 'verified' | 'processing';
   durationSec?: number;
   isShared?: boolean;
+  /** Backend id of the person who uploaded it (My Uploads shows only mine). */
+  uploadedBy?: string;
   source?: string;
   taskId?: string;
   taskTitle?: string;

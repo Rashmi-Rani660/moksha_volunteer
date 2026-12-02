@@ -1,20 +1,19 @@
-import React, { useMemo, useState } from 'react';
-import { Modal, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
-import { useNavigation, useRoute } from '@react-navigation/native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import React, { useCallback, useMemo, useState } from 'react';
+import { StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { MainScreenFrame } from '../../../components/layout/MainScreenFrame';
 import { useTabBarHeight } from '../../../components/navigation/BottomTabBar';
-import { NavigationProp, ScreenRouteProp } from '../../../navigation/types';
-import { useFamilyCases } from '../../family/store';
+import { NavigationProp } from '../../../navigation/types';
 import { useDesignScale } from '../../../theme/responsive';
 import { useT } from '../../../i18n';
 import { typography } from '../../../theme/typography';
-import { ChevronLeftIcon, GroupIcon, MessageIcon, SearchIcon } from '../../tasks/components/TaskIcons';
+import { GroupIcon, MessageIcon, SearchIcon } from '../../tasks/components/TaskIcons';
 import { PersonIcon } from '../../profile/ProfileIcons';
 import { MegaphoneIcon } from '../../profile/SettingsIcons';
+import { getMyUserId } from '../../profile/staff';
 import { MessageThread } from '../data';
-import { useConversations } from '../../family/chatStore';
-import { initialsOf } from '../../family/data';
+import { TeamPerson, refreshConversations, useTeamConversations } from '../teamChat';
+import { ContactPicker, ROLE_TINT } from '../components/ContactPicker';
 import { formatTime } from '../../tasks/data';
 
 const NAVY = '#082855';
@@ -24,99 +23,60 @@ const BLUE = '#1E56A0';
 /** Messages list, laid out like a phone's text messages app: search, one row per chat, a "New message" button. */
 export const MessagesScreen: React.FC = () => {
   const navigation = useNavigation<NavigationProp<'Messages'>>();
-  const { params } = useRoute<ScreenRouteProp<'Messages'>>();
-  const cases = useFamilyCases();
-  const familyCase = cases.find(item => item.id === params?.caseId);
   const { s, fst: fs } = useDesignScale();
   const { t } = useT();
-  const insets = useSafeAreaInsets();
   const tabBarHeight = useTabBarHeight();
+  const me = getMyUserId();
 
-  /** One thread per family contact you have written to (of the chosen case, or of all your cases). */
-  const chats = useConversations();
+  /** One row per chat with a staff member or volunteer, newest first. */
+  const conversations = useTeamConversations();
+  useFocusEffect(
+    useCallback(() => {
+      refreshConversations().catch(() => {});
+    }, []),
+  );
   const threads: MessageThread[] = useMemo(
     () =>
-      (familyCase ? [familyCase] : cases).flatMap(item =>
-        item.contacts.flatMap(contact => {
-          const last = (chats[contact.id] ?? []).slice(-1)[0];
-          if (!last) {
-            return [];
-          }
-          const preview =
-            last.text ?? (last.kind === 'location' ? last.location?.title : last.kind === 'image' ? 'Photo' : last.file?.name) ?? '';
-          return [
-            {
-              id: contact.id,
-              name: contact.name,
-              message: preview,
-              tag: 'Family' as const,
-              group: 'families' as const,
-              time: formatTime(last.at),
-              unread: 0,
-              sent: last.from === 'me',
-              caseId: item.id,
-              avatar: 'person' as const,
-              tint: contact.tint,
-              tintColor: contact.tintColor,
-            },
-          ];
+      conversations
+        .filter(item => item.peer && item.lastMessage && item.lastMessageAt)
+        .map(item => {
+          const last = item.lastMessage!;
+          const tint = ROLE_TINT[item.peer!.role];
+          return {
+            id: item.id,
+            name: item.peer!.name,
+            message: last.kind === 'image' ? 'Photo' : last.text ?? '',
+            tag: item.peer!.role === 'volunteer' ? ('Volunteer' as const) : ('Staff' as const),
+            group: 'team' as const,
+            time: formatTime(item.lastMessageAt!),
+            unread: item.unread,
+            sent: last.senderId === me,
+            avatar: 'person' as const,
+            tint: tint.bg,
+            tintColor: tint.color,
+          };
         }),
-      ),
-    [cases, familyCase, chats],
+    [conversations, me],
   );
   const [query, setQuery] = useState('');
-  const [readIds, setReadIds] = useState<string[]>([]);
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [pickQuery, setPickQuery] = useState('');
-  const [box, setBox] = useState<'received' | 'sent'>('received');
 
-  const unreadOf = (item: MessageThread) => (readIds.includes(item.id) ? 0 : item.unread);
-
-  const boxCounts = useMemo(
-    () => ({ received: threads.filter(item => !item.sent).length, sent: threads.filter(item => item.sent).length }),
-    [threads],
-  );
+  const unreadOf = (item: MessageThread) => item.unread;
 
   const visible = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    const inBox = threads.filter(item => (box === 'sent' ? item.sent : !item.sent));
+    // One list of every chat, newest first, like WhatsApp.
     if (!needle) {
-      return inBox;
+      return threads;
     }
-    return inBox.filter(item => [item.name, item.message, item.tag].some(text => `${text} ${t(text)}`.toLowerCase().includes(needle)));
-  }, [threads, query, box, t]);
+    return threads.filter(item => [item.name, item.message, item.tag].some(text => `${text} ${t(text)}`.toLowerCase().includes(needle)));
+  }, [threads, query, t]);
 
-  const open = (item: MessageThread) => {
-    setReadIds(ids => (ids.includes(item.id) ? ids : [...ids, item.id]));
-    navigation.navigate('Conversation', { caseId: item.caseId, contactId: item.id });
-  };
+  const open = (item: MessageThread) => navigation.navigate('Conversation', { conversationId: item.id });
 
-  /** Family contacts that can be messaged: the chosen case's, or everyone's when no case is chosen. */
-  const recipients = useMemo(
-    () =>
-      (familyCase ? [familyCase] : cases).flatMap(item =>
-        item.contacts.map(contact => ({ contact, caseId: item.id, caseNo: item.caseNo, family: item.family })),
-      ),
-    [familyCase, cases],
-  );
-
-  /** Contacts for the new conversation list: A to Z, filtered by what is typed in the "To" box. */
-  const pickList = useMemo(() => {
-    const needle = pickQuery.trim().toLowerCase();
-    const strip = (name: string) => name.replace(/^(Mr|Mrs|Ms|Dr)\.?\s+/i, '');
-    return recipients
-      .filter(item => !needle || `${item.contact.name} ${item.caseNo} ${item.family} ${item.contact.relationship}`.toLowerCase().includes(needle))
-      .sort((a, b) => strip(a.contact.name).localeCompare(strip(b.contact.name)));
-  }, [recipients, pickQuery]);
-
-  const closePicker = () => {
+  const startChat = (person: TeamPerson) => {
     setPickerOpen(false);
-    setPickQuery('');
-  };
-
-  const startChat = (caseId: string, contactId: string) => {
-    closePicker();
-    setTimeout(() => navigation.navigate('Conversation', { caseId, contactId }), 150);
+    setTimeout(() => navigation.navigate('Conversation', { userId: person.id }), 150);
   };
 
   const renderAvatar = (item: MessageThread) => (
@@ -133,45 +93,16 @@ export const MessagesScreen: React.FC = () => {
         hideGreeting
         onBack={() => navigation.goBack()}
         title={t('Messages')}
-        subtitle={t('Communicate with your team, families and coordinators')}
+        subtitle={t('Chat with staff and volunteers')}
         active="home"
       >
-        {familyCase && (
-          <View style={[styles.caseChip, { borderRadius: s(14), paddingVertical: s(8), paddingHorizontal: s(14), marginBottom: s(10) }]}>
-            <Text allowFontScaling={false} numberOfLines={1} style={[styles.caseChipText, { fontSize: fs(21) }]}>
-              {familyCase.caseNo}  •  {t(familyCase.family)}
-            </Text>
-          </View>
-        )}
-
-        {/* Received and Sent */}
-        <View style={[styles.segment, { borderRadius: s(18), padding: s(5), marginBottom: s(12) }]}>
-          {(['received', 'sent'] as const).map(key => {
-            const selected = box === key;
-            return (
-              <TouchableOpacity
-                key={key}
-                activeOpacity={0.85}
-                onPress={() => setBox(key)}
-                accessibilityRole="button"
-                accessibilityState={{ selected }}
-                style={[styles.segmentItem, { height: s(60), borderRadius: s(14) }, selected && styles.segmentItemOn]}
-              >
-                <Text allowFontScaling={false} numberOfLines={1} style={[styles.segmentText, { fontSize: fs(24) }, selected && styles.segmentTextOn]}>
-                  {t(key === 'received' ? 'Received' : 'Sent')} ({boxCounts[key]})
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
-
         {/* Search */}
         <View style={[styles.search, { height: s(66), borderRadius: s(33), paddingHorizontal: s(20) }]}>
           <SearchIcon size={s(30)} color={BODY} />
           <TextInput
             value={query}
             onChangeText={setQuery}
-            placeholder={t('Search messages, name or case ID...')}
+            placeholder={t('Search messages or name...')}
             placeholderTextColor="#7C8CA6"
             allowFontScaling={false}
             returnKeyType="search"
@@ -258,82 +189,8 @@ export const MessagesScreen: React.FC = () => {
         </Text>
       </TouchableOpacity>
 
-      {/* New conversation: a "To" search box and all contacts, like a text messages app */}
-      <Modal visible={pickerOpen} animationType="slide" onRequestClose={closePicker}>
-        <View style={[styles.pickerRoot, { paddingTop: insets.top }]}>
-          <View style={[styles.pickerBar, { height: s(88), paddingHorizontal: s(10) }]}>
-            <TouchableOpacity
-              onPress={closePicker}
-              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-              accessibilityRole="button"
-              accessibilityLabel={t('Back')}
-              style={[styles.pickerBack, { width: s(64), height: s(64) }]}
-            >
-              <ChevronLeftIcon size={s(40)} color={NAVY} />
-            </TouchableOpacity>
-            <Text allowFontScaling={false} numberOfLines={1} style={[styles.pickerTitle, { fontSize: fs(32), marginLeft: s(6) }]}>
-              {t('New conversation')}
-            </Text>
-          </View>
-
-          <View style={[styles.toBox, { height: s(72), borderRadius: s(36), marginHorizontal: s(16), paddingHorizontal: s(22) }]}>
-            <Text allowFontScaling={false} style={[styles.toLabel, { fontSize: fs(24), marginRight: s(14) }]}>
-              {t('To')}
-            </Text>
-            <TextInput
-              value={pickQuery}
-              onChangeText={setPickQuery}
-              placeholder={t('Type a name or case ID')}
-              placeholderTextColor="#7C8CA6"
-              allowFontScaling={false}
-              autoFocus
-              returnKeyType="search"
-              style={[styles.toInput, { fontSize: fs(23) }]}
-            />
-            <SearchIcon size={s(30)} color={BODY} />
-          </View>
-
-          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, s(20)) + s(20) }}>
-            <Text allowFontScaling={false} style={[styles.sectionLabel, { fontSize: fs(21), marginTop: s(18), marginLeft: s(24), marginBottom: s(6) }]}>
-              {t('All contacts')}
-            </Text>
-            {pickList.length === 0 && (
-              <Text allowFontScaling={false} style={[styles.empty, { fontSize: fs(22), marginTop: s(30) }]}>
-                {t('No contacts found.')}
-              </Text>
-            )}
-            {pickList.map(({ contact, caseId, caseNo, family }, index) => {
-              const letter = contact.name.replace(/^(Mr|Mrs|Ms|Dr)\.?\s+/i, '').charAt(0).toUpperCase();
-              const prevLetter = index > 0 ? pickList[index - 1].contact.name.replace(/^(Mr|Mrs|Ms|Dr)\.?\s+/i, '').charAt(0).toUpperCase() : '';
-              return (
-                <TouchableOpacity
-                  key={contact.id}
-                  activeOpacity={0.7}
-                  onPress={() => startChat(caseId, contact.id)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`${t('New conversation')} ${contact.name}`}
-                  style={[styles.row, { paddingVertical: s(12), paddingHorizontal: s(20) }]}
-                >
-                  <Text allowFontScaling={false} style={[styles.letter, { width: s(36), fontSize: fs(26) }]}>
-                    {letter !== prevLetter ? letter : ''}
-                  </Text>
-                  <View style={[styles.avatar, { width: s(76), height: s(76), borderRadius: s(38), backgroundColor: contact.tint }]}>
-                    <PersonIcon size={s(42)} color={contact.tintColor} />
-                  </View>
-                  <View style={[styles.flex, { marginLeft: s(16) }]}>
-                    <Text allowFontScaling={false} numberOfLines={1} style={[styles.name, { fontSize: fs(26) }]}>
-                      {contact.name}
-                    </Text>
-                    <Text allowFontScaling={false} numberOfLines={1} style={[styles.preview, { fontSize: fs(20), marginTop: s(2) }]}>
-                      {t(contact.relationship)}  •  {caseNo} {t(family)}
-                    </Text>
-                  </View>
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
-        </View>
-      </Modal>
+      {/* New conversation: pick a staff member or volunteer */}
+      <ContactPicker visible={pickerOpen} title={t('New conversation')} onClose={() => setPickerOpen(false)} onDone={people => people[0] && startChat(people[0])} />
     </>
   );
 };

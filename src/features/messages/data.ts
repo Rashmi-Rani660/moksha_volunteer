@@ -3,6 +3,8 @@ export type MessageGroup = 'team' | 'families' | 'announcements';
 export type MessageTag =
   | 'Family'
   | 'Team'
+  | 'Staff'
+  | 'Volunteer'
   | 'Service Partner'
   | 'Operations'
   | 'Documentation'
@@ -33,6 +35,8 @@ export interface MessageThread {
 export const TAG_COLORS: Record<MessageTag, { bg: string; color: string }> = {
   Family: { bg: '#DDF1E2', color: '#1B7F3B' },
   Team: { bg: '#DDE8FA', color: '#1E56A0' },
+  Staff: { bg: '#DDE8FA', color: '#1E56A0' },
+  Volunteer: { bg: '#DDF1E2', color: '#1B7F3B' },
   'Service Partner': { bg: '#FDEBD3', color: '#B8760A' },
   Operations: { bg: '#E5E0FA', color: '#5B3FC0' },
   Documentation: { bg: '#DDE8FA', color: '#1E56A0' },

@@ -35,7 +35,10 @@ import { matchesFileSearch } from '../documentSearch';
 import { useFamilyCases } from '../store';
 import { UploadItem, UploadKind, UploadStatus, useUploads } from '../uploads';
 import { useRefreshCaseFilesOnFocus } from '../caseFiles';
-import { clockLabel, sizeLabel, shareDocumentWithFamily } from '../documents';
+import { clockLabel, sizeLabel } from '../documents';
+import { getMyUserId } from '../../profile/staff';
+import { TeamPerson, shareFiles } from '../../messages/teamChat';
+import { ContactPicker } from '../../messages/components/ContactPicker';
 import { CheckIcon, DotsIcon, EyeIcon, PlayCircleIcon, ShareIcon } from '../FamilyIcons';
 
 const NAVY = '#082855';
@@ -110,10 +113,14 @@ export const MyUploadsScreen: React.FC = () => {
   const docCols = boxWidth >= 600 ? 2 : 1;
   const gap = s(10);
 
+  // Only the files I uploaded (my task uploads and my own files) on this case.
+  const me = getMyUserId();
   const caseItems = useMemo(
-    () => allItems.filter(item => item.caseId === current.id || item.caseId === current.caseNo),
-    [allItems, current.id, current.caseNo],
+    () => allItems.filter(item => (item.caseId === current.id || item.caseId === current.caseNo) && item.uploadedBy === me),
+    [allItems, current.id, current.caseNo, me],
   );
+  /** The file the person is choosing contacts for. */
+  const [sharing, setSharing] = useState<UploadItem | null>(null);
 
   // What the search box leaves of this case's files; the tab counts and the lists all follow it.
   const matching = useMemo(() => caseItems.filter(item => matchesFileSearch(item, query)), [caseItems, query]);
@@ -150,11 +157,33 @@ export const MyUploadsScreen: React.FC = () => {
     Share.share({ message: item.uri ? `${item.name}\n${item.uri}` : `${item.name} (${current.caseNo})` }).catch(failed);
   };
 
-  const shareToSharedDocs = (item: UploadItem) => {
-    if (!current?.id) return;
-    shareDocumentWithFamily(current.id, item.id)
-      .then(() => Alert.alert(t('Success'), t('Document shared to Shared Documents successfully.')))
-      .catch(failed);
+  /** Shares the chosen file with the picked staff / volunteers (it shows in their Shared Documents). */
+  const shareWith = (people: TeamPerson[]) => {
+    const item = sharing;
+    setSharing(null);
+    if (!item?.uri) {
+      return;
+    }
+    shareFiles(
+      [
+        {
+          documentId: item.id,
+          url: item.uri,
+          name: item.name,
+          kind: item.kind,
+          size: item.size,
+          durationSec: item.durationSec,
+          docNo: item.docNo,
+          docKind: item.docKind,
+          docLabel: item.docLabel,
+          caseId: current.id,
+          caseNo: current.caseNo,
+        },
+      ],
+      people.map(person => person.id),
+    )
+      .then(() => Alert.alert(t('Shared'), t('Shared with {count} people.', { count: String(people.length) })))
+      .catch(error => Alert.alert(t('Could not share'), error?.message ?? t('Please try again.')));
   };
 
   const details = (item: UploadItem) =>
@@ -170,7 +199,6 @@ export const MyUploadsScreen: React.FC = () => {
         item.taskTitle ? `${t('Task')}: ${item.taskTitle}` : '',
         `${t('Uploaded')}: ${dateTimeOf(item.at)}`,
         `${t('Status')}: ${t(item.status === 'verified' ? 'Verified' : 'Processing')}`,
-        `${t('Shared with Family')}: ${item.isShared ? t('Yes') : t('No')}`,
       ]
         .filter(Boolean)
         .join('\n'),
@@ -178,9 +206,7 @@ export const MyUploadsScreen: React.FC = () => {
 
   const itemActions: SheetOption[] = [
     { key: 'view', label: t('View'), icon: <EyeIcon size={s(34)} color={NAVY} /> },
-    ...(menuItem?.isShared
-      ? []
-      : [{ key: 'share_family', label: t('Share to Shared Documents'), icon: <ShareIcon size={s(34)} color={GREEN} /> }]),
+    { key: 'share_team', label: t('Share with staff / volunteers'), icon: <ShareIcon size={s(34)} color={GREEN} /> },
     { key: 'share', label: t('Share File'), icon: <ShareIcon size={s(34)} color={NAVY} /> },
     { key: 'download', label: t('Download'), icon: <DownloadIcon size={s(34)} color={NAVY} /> },
     { key: 'details', label: t('File Details'), icon: <InfoIcon size={s(34)} color={NAVY} /> },
@@ -195,8 +221,8 @@ export const MyUploadsScreen: React.FC = () => {
     setTimeout(() => {
       if (key === 'view') {
         viewItem(item);
-      } else if (key === 'share_family') {
-        shareToSharedDocs(item);
+      } else if (key === 'share_team') {
+        setSharing(item);
       } else if (key === 'share') {
         shareItem(item);
       } else if (key === 'download') {
@@ -274,13 +300,6 @@ export const MyUploadsScreen: React.FC = () => {
         <View style={styles.flex}>
           <View style={styles.chipRow}>
             <StatusChip value={item.status} />
-            {item.isShared ? (
-              <View style={[styles.chip, { borderRadius: s(10), paddingHorizontal: s(6), paddingVertical: s(2), backgroundColor: '#E8F5E9', marginLeft: s(4) }]}>
-                <Text allowFontScaling={false} style={[styles.chipText, { fontSize: fc(15), color: GREEN }]}>
-                  {t('Shared')}
-                </Text>
-              </View>
-            ) : null}
           </View>
         </View>
         {dots(item)}
@@ -318,13 +337,6 @@ export const MyUploadsScreen: React.FC = () => {
         </Text>
         <View style={[styles.chipRow, { marginTop: s(6) }]}>
           <StatusChip value={item.status} />
-          {item.isShared ? (
-            <View style={[styles.chip, { borderRadius: s(10), paddingHorizontal: s(6), paddingVertical: s(2), backgroundColor: '#E8F5E9', marginLeft: s(4) }]}>
-              <Text allowFontScaling={false} style={[styles.chipText, { fontSize: fc(15), color: GREEN }]}>
-                {t('Shared')}
-              </Text>
-            </View>
-          ) : null}
         </View>
       </View>
       <View style={{ alignSelf: 'flex-end' }}>{dots(item)}</View>
@@ -524,6 +536,14 @@ export const MyUploadsScreen: React.FC = () => {
           </TouchableOpacity>
         </View>
       </Modal>
+      <ContactPicker
+        visible={sharing !== null}
+        title={t('Share with')}
+        multiple
+        confirmLabel={t('Share')}
+        onClose={() => setSharing(null)}
+        onDone={shareWith}
+      />
     </MainScreenFrame>
   );
 };

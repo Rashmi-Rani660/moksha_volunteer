@@ -22,13 +22,14 @@ import { typography } from '../../../theme/typography';
 import { SocialIcon, SocialKey } from '../components/SocialIcons';
 import { useRefreshTasksOnFocus, useTaskViews } from '../../tasks/progress/store';
 import { formatDate, formatTime } from '../../tasks/data';
+import { useTeamConversations } from '../../messages/teamChat';
 import {
   fetchMyNotifications,
   useUnreadCount,
   ApiNotificationItem,
 } from '../../notifications/services/notificationApiService';
 
-type TileIcon = 'tasks' | 'family' | 'schedule' | 'media' | 'notifications' | 'profile';
+type TileIcon = 'tasks' | 'family' | 'messages' | 'contacts' | 'schedule' | 'media' | 'notifications' | 'profile';
 
 interface QuickAction {
   id: string;
@@ -38,10 +39,11 @@ interface QuickAction {
 
 const QUICK_ACTIONS: QuickAction[] = [
   { id: 'tasks', title: 'My Tasks', icon: 'tasks' },
-  { id: 'family', title: 'Family Support', icon: 'family' },
-  { id: 'schedule', title: 'Schedule', icon: 'schedule' },
+  { id: 'family', title: 'Staff Support', icon: 'family' },
+  // Team chat and the staff / volunteer list, here for now (they open without a case).
+  { id: 'messages', title: 'Messages', icon: 'messages' },
   { id: 'media', title: 'Documents', icon: 'media' },
-  { id: 'notifications', title: 'Notifications', icon: 'notifications' },
+  { id: 'contacts', title: 'Contacts', icon: 'contacts' },
   { id: 'profile', title: 'My Profile', icon: 'profile' },
 ];
 
@@ -111,7 +113,8 @@ export const HomeScreen: React.FC = () => {
     }, [loadNotifications]),
   );
 
-  const tileBadges: Record<string, number> = { tasks: openTasks.length, notifications: unreadCount };
+  const unreadMessages = useTeamConversations().reduce((sum, item) => sum + item.unread, 0);
+  const tileBadges: Record<string, number> = { tasks: openTasks.length, notifications: unreadCount, messages: unreadMessages };
 
   const handleTilePress = (action: QuickAction) => {
     if (action.id === 'tasks') {
@@ -120,6 +123,14 @@ export const HomeScreen: React.FC = () => {
     }
     if (action.id === 'family') {
       navigation.navigate('FamilySupport');
+      return;
+    }
+    if (action.id === 'messages') {
+      navigation.navigate('Messages');
+      return;
+    }
+    if (action.id === 'contacts') {
+      navigation.navigate('FamilyContacts');
       return;
     }
     if (action.id === 'schedule') {
@@ -185,6 +196,24 @@ export const HomeScreen: React.FC = () => {
             <Path d="M1.6 18.4v-.8a2.8 2.8 0 0 1 2.8-2.8h.6" {...common} />
             <Circle cx="19" cy="10" r="2" {...common} />
             <Path d="M22.4 18.4v-.8a2.8 2.8 0 0 0-2.8-2.8H19" {...common} />
+          </Svg>
+        );
+      case 'messages':
+        return (
+          <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+            <Path d="M4 5.5A1.5 1.5 0 0 1 5.5 4h13A1.5 1.5 0 0 1 20 5.5v9a1.5 1.5 0 0 1-1.5 1.5H9l-4.2 3.5c-.3.3-.8 0-.8-.4V5.5z" {...common} />
+            <Line x1="8" y1="8.6" x2="16" y2="8.6" {...common} />
+            <Line x1="8" y1="12" x2="13.5" y2="12" {...common} />
+          </Svg>
+        );
+      case 'contacts':
+        return (
+          <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+            <Rect x="4" y="3" width="15" height="18" rx="2" {...common} />
+            <Circle cx="11.5" cy="10" r="2.6" {...common} />
+            <Path d="M7.5 17a4 4 0 0 1 8 0" {...common} />
+            <Line x1="19" y1="7" x2="21" y2="7" {...common} />
+            <Line x1="19" y1="12" x2="21" y2="12" {...common} />
           </Svg>
         );
       case 'schedule':

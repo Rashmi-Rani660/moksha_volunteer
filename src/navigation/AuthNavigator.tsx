@@ -33,8 +33,6 @@ import { requireCases } from '../features/family/components/RequireCases';
 /** Family Support screens that need at least one case; they explain themselves when there is none. */
 const guarded = {
   FamilySupportScreen: requireCases(FamilySupportScreen),
-  FamilyContactsScreen: requireCases(FamilyContactsScreen),
-  ConversationScreen: requireCases(ConversationScreen),
   CallHistoryScreen: requireCases(CallHistoryScreen),
   SharedDocumentsScreen: requireCases(SharedDocumentsScreen),
   MyUploadsScreen: requireCases(MyUploadsScreen),
@@ -166,12 +164,12 @@ export const AuthNavigator: React.FC = () => {
       />
       <Stack.Screen
         name="FamilyContacts"
-        component={guarded.FamilyContactsScreen}
+        component={FamilyContactsScreen}
         options={{ animation: 'slide_from_right' }}
       />
       <Stack.Screen
         name="Conversation"
-        component={guarded.ConversationScreen}
+        component={ConversationScreen}
         options={{ animation: 'slide_from_right' }}
       />
       <Stack.Screen

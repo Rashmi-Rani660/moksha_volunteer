@@ -58,6 +58,12 @@ class AlertSoundModule(private val context: ReactApplicationContext) : ReactCont
   }
 
   /** JSON of the alert data the app was opened from, or null. Reading it clears it. */
+  /** Removes the tray notification with this tag (a team chat's, once that chat has been read). */
+  @ReactMethod
+  fun cancelNotification(tag: String) {
+    (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(tag, 0)
+  }
+
   @ReactMethod
   fun consumePendingAction(promise: Promise) {
     promise.resolve(MokshaAlert.consumePendingAction(context))

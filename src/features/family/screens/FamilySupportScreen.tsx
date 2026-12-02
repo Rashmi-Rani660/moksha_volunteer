@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Alert, LayoutAnimation, Linking, Modal, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Modal, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { MainScreenFrame } from '../../../components/layout/MainScreenFrame';
 import { NavigationProp } from '../../../navigation/types';
@@ -7,22 +7,17 @@ import { useDesignScale } from '../../../theme/responsive';
 import { useT } from '../../../i18n';
 import { typography } from '../../../theme/typography';
 import {
-  ChevronRightIcon,
   FileTextIcon,
   ListIcon,
   MessageIcon,
 } from '../../tasks/components/TaskIcons';
 import { PhoneIcon } from '../../profile/ProfileIcons';
-import { FamilyContact, initialsOf } from '../data';
 import { useFamilyCases } from '../store';
-import { logOutgoingCall } from '../calls';
 import { CaseSelector } from '../components/CaseSelector';
 import {
   CaseIcon,
-  ChevronDownIcon,
   FamilyIcon,
   HeadsetIcon,
-  WhatsAppIcon,
   LiveIcon,
 } from '../FamilyIcons';
 
@@ -31,7 +26,6 @@ import { WalletIcon } from '../../profile/SettingsIcons';
 const NAVY = '#082855';
 const BODY = '#3C4F6B';
 const BLUE = '#1E56A0';
-const GREEN = '#1B7F3B';
 
 /** Content stays this wide (dp) on tablets and is centred. */
 const MAX_CONTENT_WIDTH = 720;
@@ -46,8 +40,8 @@ interface Tile {
 }
 
 const TILES: Tile[] = [
-  { id: 'contacts', title: 'Family Contacts', subtitle: 'View & manage contacts' },
-  { id: 'messages', title: 'Messages', subtitle: 'Chat with family' },
+  { id: 'contacts', title: 'Contacts', subtitle: 'Staff & volunteers' },
+  { id: 'messages', title: 'Messages', subtitle: 'Chat with staff & volunteers' },
   { id: 'calls', title: 'Call History', subtitle: 'Past calls & updates' },
   { id: 'documents', title: 'Documents', subtitle: 'Shared files and my uploads' },
   { id: 'live', title: 'Live Event', subtitle: 'Show the service live to the family' },
@@ -65,16 +59,12 @@ export const FamilySupportScreen: React.FC = () => {
   // Pop-up shown when a locked card is tapped before a Case ID is chosen.
   const [promptOpen, setPromptOpen] = useState(false);
   const hasCase = caseIndex !== null;
-  const [contactsOpen, setContactsOpen] = useState(true);
   const cases = useFamilyCases();
   // Real width of the content area, so the grid fits phones and tablets alike.
   const [boxWidth, setBoxWidth] = useState(Math.min(screenWidth, MAX_CONTENT_WIDTH));
   const compact = boxWidth < COMPACT_WIDTH;
 
   const current = cases[caseIndex ?? 0];
-
-  const open = (url: string) =>
-    Linking.openURL(url).catch(() => Alert.alert(t('Unable to open this file.')));
 
   const renderTileIcon = (id: string, color: string) => {
     const size = s(44);
@@ -103,16 +93,17 @@ export const FamilySupportScreen: React.FC = () => {
   };
 
   const onTile = (tile: Tile) => {
-    if (!hasCase) {
-      setPromptOpen(true);
-      return;
-    }
+    // Contacts and Messages are the whole team's, not one case's: they open without a Case ID.
     if (tile.id === 'contacts') {
-      navigation.navigate('FamilyContacts', { caseId: current.id });
+      navigation.navigate('FamilyContacts');
       return;
     }
     if (tile.id === 'messages') {
-      navigation.navigate('Messages', { caseId: current.id });
+      navigation.navigate('Messages');
+      return;
+    }
+    if (!hasCase) {
+      setPromptOpen(true);
       return;
     }
     if (tile.id === 'calls') {
@@ -149,83 +140,12 @@ export const FamilySupportScreen: React.FC = () => {
     return (boxWidth - gap * (perRow - 1)) / perRow;
   };
 
-  const animate = () => LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-
-  const toggleContacts = () => {
-    animate();
-    setContactsOpen(open => !open);
-  };
-
-  const renderContact = (contact: FamilyContact, index: number) => {
-    const actions = [
-      { key: 'call', label: 'Call', color: BLUE, bg: '#EAF0FB', icon: <PhoneIcon size={s(34)} color={BLUE} />, onPress: () => {
-          logOutgoingCall(current.id, contact.id, contact.name);
-          open(`tel:+91${contact.phone}`);
-        } },
-      { key: 'message', label: 'Message', color: BLUE, bg: '#EAF0FB', icon: <MessageIcon size={s(34)} color={BLUE} />, onPress: () => navigation.navigate('Conversation', { caseId: current.id, contactId: contact.id }) },
-      { key: 'whatsapp', label: 'WhatsApp', color: GREEN, bg: '#E4F5EA', icon: <WhatsAppIcon size={s(34)} />, onPress: () => open(`https://wa.me/91${contact.phone}`) },
-    ];
-    const buttons = actions.map(action => (
-      <TouchableOpacity
-        key={action.key}
-        activeOpacity={0.8}
-        onPress={action.onPress}
-        accessibilityRole="button"
-        accessibilityLabel={`${t(action.label)} ${contact.name}`}
-        style={[
-          styles.iconAction,
-          { backgroundColor: action.bg, height: s(64), borderRadius: s(32) },
-          compact ? styles.iconActionWide : { width: s(64) },
-        ]}
-      >
-        {action.icon}
-        {compact ? (
-          <Text allowFontScaling={false} numberOfLines={1} style={[styles.actionText, { fontSize: fs(22), marginLeft: s(8), color: action.color }]}>
-            {t(action.label)}
-          </Text>
-        ) : null}
-      </TouchableOpacity>
-    ));
-    return (
-      <View key={contact.id} style={[index > 0 && styles.rowDivider, { paddingVertical: s(12), paddingHorizontal: s(14) }]}>
-        <View style={styles.contactLine}>
-          <View style={[styles.avatar, { width: s(68), height: s(68), borderRadius: s(34), backgroundColor: contact.tint }]}>
-            <Text allowFontScaling={false} style={[styles.initials, { fontSize: fs(25), color: contact.tintColor }]}>
-              {initialsOf(contact.name)}
-            </Text>
-          </View>
-          {/* Name and relation take the space that is left; the number is not shown */}
-          <View style={[styles.flex, { marginLeft: s(12) }]}>
-            <Text allowFontScaling={false} numberOfLines={1} style={[styles.name, { fontSize: fs(25) }]}>
-              {contact.name}
-            </Text>
-            <View style={styles.nameRow}>
-              <Text allowFontScaling={false} numberOfLines={1} style={[styles.meta, { fontSize: fs(20), flexShrink: 1 }]}>
-                {t(contact.relationship)}
-              </Text>
-              {contact.mainCoordinator ? (
-                <View style={[styles.coordinator, { marginLeft: s(8), borderRadius: s(10), paddingHorizontal: s(8), paddingVertical: s(1) }]}>
-                  <Text allowFontScaling={false} numberOfLines={1} style={[styles.coordinatorText, { fontSize: fs(15) }]}>
-                    {t('Main Coordinator')}
-                  </Text>
-                </View>
-              ) : null}
-            </View>
-          </View>
-          {/* Call, Message and WhatsApp on the right (below the details on very small screens) */}
-          {!compact ? <View style={[styles.actionsRight, { columnGap: s(8), marginLeft: s(8) }]}>{buttons}</View> : null}
-        </View>
-        {compact ? <View style={[styles.actions, { marginTop: s(10), columnGap: s(8) }]}>{buttons}</View> : null}
-      </View>
-    );
-  };
-
   return (
     <MainScreenFrame
       hideGreeting
       onBack={() => navigation.goBack()}
-      title={t('Family Support')}
-      subtitle={t('Manage family contacts and support for the case.')}
+      title={t('Staff Support')}
+      subtitle={t('Chat and share documents with staff and volunteers.')}
       active="home"
     >
       <View
@@ -261,7 +181,7 @@ export const FamilySupportScreen: React.FC = () => {
                   paddingHorizontal: s(12),
                 },
                 tile.highlight && styles.tileHighlight,
-                !hasCase && styles.tileLocked,
+                !hasCase && tile.id !== 'contacts' && tile.id !== 'messages' && styles.tileLocked,
               ]}
             >
               {/* Icon on the left, text on the right */}
@@ -279,63 +199,6 @@ export const FamilySupportScreen: React.FC = () => {
         })}
       </View>
 
-      {hasCase && (
-      <>
-      {/* Family contacts */}
-      <View style={{ marginTop: s(18) }}>
-        <TouchableOpacity
-          activeOpacity={0.85}
-          onPress={toggleContacts}
-          accessibilityRole="button"
-          accessibilityState={{ expanded: contactsOpen }}
-          accessibilityLabel={t('Family Contacts')}
-          style={[
-            styles.sectionHeader,
-            {
-              borderTopLeftRadius: s(16),
-              borderTopRightRadius: s(16),
-              borderBottomLeftRadius: contactsOpen ? 0 : s(16),
-              borderBottomRightRadius: contactsOpen ? 0 : s(16),
-              paddingHorizontal: s(14),
-              paddingVertical: s(11),
-            },
-          ]}
-        >
-          <View style={styles.sectionLeft}>
-            <FamilyIcon size={s(36)} color={NAVY} />
-            <Text allowFontScaling={false} style={[styles.sectionTitle, { fontSize: fs(30), marginLeft: s(10) }]}>
-              {t('Family Contacts')}
-            </Text>
-            <View style={[styles.countBadge, { minWidth: s(40), height: s(35), borderRadius: s(18), marginLeft: s(10) }]}>
-              <Text allowFontScaling={false} style={[styles.countText, { fontSize: fs(20) }]}>
-                {current.contacts.length}
-              </Text>
-            </View>
-          </View>
-          <View style={{ transform: [{ rotate: contactsOpen ? '180deg' : '0deg' }] }}>
-            <ChevronDownIcon size={s(34)} color={BLUE} />
-          </View>
-        </TouchableOpacity>
-        {contactsOpen ? (
-          <View style={[styles.listCard, { borderBottomLeftRadius: s(16), borderBottomRightRadius: s(16) }]}>
-            {current.contacts.map(renderContact)}
-            <TouchableOpacity
-              activeOpacity={0.85}
-              onPress={() => navigation.navigate('FamilyContacts', { caseId: current.id })}
-              accessibilityRole="button"
-              style={[styles.viewAllRow, styles.rowDivider, { paddingVertical: s(14) }]}
-            >
-              <Text allowFontScaling={false} style={[styles.viewAllText, { fontSize: fs(23) }]}>
-                {t('View all contacts')}
-              </Text>
-              <ChevronRightIcon size={s(26)} color={BLUE} />
-            </TouchableOpacity>
-          </View>
-        ) : null}
-      </View>
-
-      </>
-      )}
 
       {/* Helpline */}
       <View style={[styles.helpline, compact && styles.contactWrap, { marginTop: s(18), borderRadius: s(16), padding: s(14) }]}>

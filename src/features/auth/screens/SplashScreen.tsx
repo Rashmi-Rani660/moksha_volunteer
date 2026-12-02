@@ -74,8 +74,17 @@ export const SplashScreen: React.FC = () => {
     const openNotifications = pushNotificationService.consumePendingNotificationOpen();
     // "View Details" on the alert popup while the app was closed: open that task, above Home.
     const alert = await pushNotificationService.consumePendingAlert();
+    // A team chat notification tapped while the app was closed: open that chat, above Home.
+    const chatId = pushNotificationService.consumePendingChat();
     if (signedIn) {
       pushNotificationService.setAppReady(true);
+      if (chatId) {
+        navigation.reset({
+          index: 1,
+          routes: [{ name: 'Home' }, { name: 'Conversation', params: { conversationId: chatId } }],
+        });
+        return;
+      }
       if (alert?.taskId) {
         navigation.reset({
           index: 1,

@@ -8,6 +8,7 @@ type AlertSoundNative = {
   openOverlaySettings: () => void;
   openFullScreenSettings: () => void;
   consumePendingAction: () => Promise<string | null>;
+  cancelNotification: (tag: string) => void;
 };
 
 const native =
@@ -40,6 +41,10 @@ export const alertSound = {
   },
   openFullScreenSettings(): void {
     native?.openFullScreenSettings();
+  },
+  /** Removes a tray notification by its tag, e.g. `chat:<conversationId>` once that chat is read. */
+  cancelNotification(tag: string): void {
+    native?.cancelNotification?.(tag);
   },
   /** Data of the alert the person tapped "View Details" on while the app was closed (once). */
   async consumePendingAction(): Promise<Record<string, string> | null> {

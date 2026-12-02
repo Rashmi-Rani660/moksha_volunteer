@@ -30,7 +30,8 @@ export type RootStackParamList = {
   LiveStream: { caseId?: string } | undefined;
   LiveSummary: undefined;
   /** Either a thread from the Messages list, or a family contact of a case. */
-  Conversation: { threadId?: string; caseId?: string; contactId?: string };
+  /** A team chat: from the Messages list (conversationId) or from a contact (userId). */
+  Conversation: { conversationId?: string; userId?: string };
   TaskDetails: { taskId: string };
   TaskProgress: { taskId: string; step?: number };
   TaskSummary: { taskId: string };

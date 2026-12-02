@@ -5,6 +5,8 @@ const API_ORIGIN = API_BASE_URL.replace(/\/api\/v1\/?$/, '');
 
 /** What the app knows about the signed-in staff member, filled from the verify-OTP response. */
 interface StaffSession {
+  /** Backend user id (chat: which messages are mine; My Uploads: which files are mine). */
+  id?: string;
   name?: string;
   phone?: string;
   email?: string;
@@ -63,6 +65,7 @@ const toAbsoluteUrl = (url: string): string => {
 export const setStaffFromApi = (user?: Record<string, any> | null): void => {
   session = user
     ? {
+        id: asText(user.id ?? user._id),
         name: asText(user.name),
         phone: asText(user.phone),
         email: asText(user.email),
@@ -79,6 +82,9 @@ export const clearStaff = (): void => {
   session = null;
   notify();
 };
+
+/** Backend id of the signed-in user ('' while signed out). */
+export const getMyUserId = (): string => session?.id || '';
 
 /** Signed-in staff member shown in the greeting block of the main screens. */
 export const STAFF = {
