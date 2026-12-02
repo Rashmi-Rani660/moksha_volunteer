@@ -71,6 +71,19 @@ class PushNotificationService {
     }
   }
 
+  /** Dev builds only: prints this device's FCM token to the log at app start, without signing in. */
+  async logTokenForDev(): Promise<void> {
+    if (!__DEV__) {
+      return;
+    }
+    try {
+      const token = await getToken(this.getMessagingInstance());
+      console.log('[PushNotification] FCM token:', token);
+    } catch (error) {
+      console.warn('[PushNotification] Could not read FCM token:', error);
+    }
+  }
+
   /**
    * Retrieve and sync device FCM token with backend
    */
@@ -90,6 +103,9 @@ class PushNotificationService {
       }
 
       this.currentToken = token;
+      if (__DEV__) {
+        console.log('[PushNotification] FCM token:', token);
+      }
       await secureStorage.set(FCM_TOKEN_STORAGE_KEY, token);
 
       // Register with backend

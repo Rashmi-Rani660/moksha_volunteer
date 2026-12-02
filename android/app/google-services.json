@@ -1,13 +1,13 @@
 {
   "project_info": {
-    "project_number": "723264844672",
-    "project_id": "mokshavoyage-cf5ff",
-    "storage_bucket": "mokshavoyage-cf5ff.firebasestorage.app"
+    "project_number": "393136536239",
+    "project_id": "moksha-volunteer",
+    "storage_bucket": "moksha-volunteer.firebasestorage.app"
   },
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:723264844672:android:1cf2836223d201d8b9c765",
+        "mobilesdk_app_id": "1:393136536239:android:941ed41fb790de84ad725a",
         "android_client_info": {
           "package_name": "com.mokshasewavolunteer"
         }
@@ -15,7 +15,7 @@
       "oauth_client": [],
       "api_key": [
         {
-          "current_key": "AIzaSyB2XPVuR1T3wjRxz4Ox0bOq35RKjAcIH8M"
+          "current_key": "AIzaSyBgPC0a4_CmUzd6Y3VUPFSr5RKrA50te44"
         }
       ],
       "services": {

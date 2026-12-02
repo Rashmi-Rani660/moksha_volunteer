@@ -14,7 +14,7 @@ const VISIBLE_MS = 7000;
 
 /**
  * Card that slides down from the top while the app is open and a push notification arrives:
- * app logo, title, message and View / Dismiss. Swipe it up, tap Dismiss, or wait a few seconds to close it.
+ * app logo, title, message and View Details. Swipe it up or wait a few seconds to close it.
  */
 export const InAppNotificationBanner: React.FC = () => {
   const insets = useSafeAreaInsets();
@@ -102,23 +102,13 @@ export const InAppNotificationBanner: React.FC = () => {
         </View>
         <View style={[styles.actions, { marginTop: s(12) }]}>
           <TouchableOpacity
-            onPress={() => hide()}
-            activeOpacity={0.8}
-            accessibilityRole="button"
-            style={[styles.dismiss, { borderRadius: s(10), paddingVertical: s(9), marginRight: s(10) }]}
-          >
-            <Text allowFontScaling={false} style={[styles.dismissText, { fontSize: fst(14) }]}>
-              Dismiss
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
             onPress={open}
             activeOpacity={0.85}
             accessibilityRole="button"
             style={[styles.view, { borderRadius: s(10), paddingVertical: s(9) }]}
           >
             <Text allowFontScaling={false} style={[styles.viewText, { fontSize: fst(14) }]}>
-              View
+              View Details
             </Text>
           </TouchableOpacity>
         </View>
@@ -150,8 +140,6 @@ const styles = StyleSheet.create({
   title: { color: colors.brand.navy, fontFamily: typography.fonts.bold, marginTop: 1 },
   body: { color: colors.brand.navyMid, fontFamily: typography.fonts.regular, marginTop: 2 },
   actions: { flexDirection: 'row' },
-  dismiss: { flex: 1, alignItems: 'center', borderWidth: 1, borderColor: colors.brand.mutedBlue },
-  dismissText: { color: colors.brand.navy, fontFamily: typography.fonts.semibold },
   view: { flex: 1, alignItems: 'center', backgroundColor: colors.brand.navy },
   viewText: { color: '#FFFFFF', fontFamily: typography.fonts.bold },
 });

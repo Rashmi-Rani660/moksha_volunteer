@@ -11,6 +11,7 @@ import { pushNotificationService } from './src/services/notifications/pushNotifi
 function App(): React.JSX.Element {
   useEffect(() => {
     pushNotificationService.init().catch(() => {});
+    pushNotificationService.logTokenForDev();
     return () => {
       pushNotificationService.destroy();
     };
