@@ -1,3 +1,14 @@
 <resources>
     <color name="notification_accent">#0E2B66</color>
+    <!-- Alert popup (MokshaAlertView), same tokens as src/theme/colors.ts -->
+    <color name="alert_navy">#0E2B66</color>
+    <color name="alert_navy_mid">#023061</color>
+    <color name="alert_gold">#D9A21B</color>
+    <color name="alert_gold_light">#F5D36B</color>
+    <color name="alert_gold_dark">#B8820F</color>
+    <color name="alert_cream">#FFF4E0</color>
+    <color name="alert_haze">#FFFBF3</color>
+    <color name="alert_muted_blue">#6B7A99</color>
+    <color name="alert_sand_tint">#F7E4C2</color>
+    <color name="alert_backdrop">#A601204A</color>
 </resources>

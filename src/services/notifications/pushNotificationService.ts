@@ -1,4 +1,4 @@
-import { Platform, PermissionsAndroid } from 'react-native';
+import { Alert, AppState, Platform, PermissionsAndroid } from 'react-native';
 import {
   getMessaging,
   requestPermission,
@@ -22,8 +22,15 @@ import {
 import { secureStorage } from '../storage/secureStorage';
 import { navigationRef } from '../../navigation/ref';
 import { inAppNotificationBus } from './inAppNotificationBus';
+import { alertSound } from './alertSound';
 
 const FCM_TOKEN_STORAGE_KEY = 'moksha.fcm_token';
+const ALERT_PERMISSION_ASKED_KEY = 'moksha.alert_permission_asked';
+/**
+ * Sent with the device token. From 1.1.0 the backend sends Android data-only alerts that the app
+ * shows itself (full-screen popup + alarm tone, android MokshaAlert); keep it at 1.1.0 or above.
+ */
+const APP_VERSION = '1.1.0';
 
 class PushNotificationService {
   private currentToken: string | null = null;
@@ -35,9 +42,24 @@ class PushNotificationService {
   private appReady = false;
   /** A notification was tapped before the app was ready; open the Notifications screen once it is. */
   private pendingNotificationsOpen = false;
+  /** "View Details" on the native alert while the app was starting; opened by the splash. */
+  private pendingAlertData: Record<string, string> | null = null;
 
   private getMessagingInstance(): Messaging {
     return getMessaging();
+  }
+
+  /** Dev builds only: prints this device's FCM token to the log at app start, without signing in. */
+  async logTokenForDev(): Promise<void> {
+    if (!__DEV__) {
+      return;
+    }
+    try {
+      const token = await getToken(this.getMessagingInstance());
+      console.log('[PushNotification] FCM token:', token);
+    } catch (error) {
+      console.warn('[PushNotification] Could not read FCM token:', error);
+    }
   }
 
   /**
@@ -71,19 +93,6 @@ class PushNotificationService {
     }
   }
 
-  /** Dev builds only: prints this device's FCM token to the log at app start, without signing in. */
-  async logTokenForDev(): Promise<void> {
-    if (!__DEV__) {
-      return;
-    }
-    try {
-      const token = await getToken(this.getMessagingInstance());
-      console.log('[PushNotification] FCM token:', token);
-    } catch (error) {
-      console.warn('[PushNotification] Could not read FCM token:', error);
-    }
-  }
-
   /**
    * Retrieve and sync device FCM token with backend
    */
@@ -113,7 +122,7 @@ class PushNotificationService {
         token,
         platform: Platform.OS === 'ios' ? 'ios' : 'android',
         deviceModel: `${Platform.OS} ${Platform.Version}`,
-        appVersion: '1.0.0',
+        appVersion: APP_VERSION,
       });
 
       console.log('[PushNotification] FCM token registered successfully with backend');
@@ -179,6 +188,60 @@ class PushNotificationService {
     this.pendingNotificationsOpen = true;
   }
 
+  /** Opens what the person chose "View Details" on in the native alert popup, if anything. */
+  private async openPendingAlert(): Promise<void> {
+    const data = await alertSound.consumePendingAction();
+    if (!data) {
+      return;
+    }
+    fetchUnreadCount().catch(() => {});
+    if (this.appReady && navigationRef.isReady()) {
+      this.handleNotificationAction(data);
+    } else {
+      this.pendingAlertData = data;
+    }
+  }
+
+  /**
+   * For the splash: the alert the person chose "View Details" on before the app was ready, so it
+   * can open that task right after Home. Reading it clears it.
+   */
+  async consumePendingAlert(): Promise<Record<string, string> | null> {
+    const data = this.pendingAlertData ?? (await alertSound.consumePendingAction());
+    this.pendingAlertData = null;
+    return data;
+  }
+
+  /**
+   * Android: once, ask for "Display over other apps" (popup while another app is open) and, on
+   * Android 14+, full-screen alerts (popup over the lock screen). Without them alerts still ring
+   * and show as a heads-up notification.
+   */
+  private async askAlertPermissions(): Promise<void> {
+    if (Platform.OS !== 'android') {
+      return;
+    }
+    const { overlay, fullScreen } = await alertSound.getPermissions();
+    if (overlay && fullScreen) {
+      return;
+    }
+    if (await secureStorage.get(ALERT_PERMISSION_ASKED_KEY)) {
+      return;
+    }
+    await secureStorage.set(ALERT_PERMISSION_ASKED_KEY, '1');
+    Alert.alert(
+      'Turn on task alerts',
+      'Allow Moksha Sewa to show task alerts as a pop-up, even while you use other apps or the phone is locked.',
+      [
+        { text: 'Not now', style: 'cancel' },
+        {
+          text: 'Allow',
+          onPress: () => (overlay ? alertSound.openFullScreenSettings() : alertSound.openOverlaySettings()),
+        },
+      ],
+    );
+  }
+
   /**
    * Initialize notification listeners (foreground, background, token refresh)
    */
@@ -199,6 +262,8 @@ class PushNotificationService {
       await registerDeviceTokenApi({
         token: newToken,
         platform: Platform.OS === 'ios' ? 'ios' : 'android',
+        deviceModel: `${Platform.OS} ${Platform.Version}`,
+        appVersion: APP_VERSION,
       });
     });
 
@@ -210,8 +275,15 @@ class PushNotificationService {
       setLocalUnreadCount(getCachedUnreadCount() + 1);
       fetchUnreadCount().catch(() => {});
 
-      const title = remoteMessage.notification?.title || 'Moksha Sewa Volunteer Update';
-      const body = remoteMessage.notification?.body || '';
+      // The phone was locked with the app open: the native full-screen alert shows it instead.
+      if (Platform.OS === 'android' && AppState.currentState !== 'active') {
+        return;
+      }
+
+      // Android alerts are data-only (title / body in data); iOS keeps the notification block.
+      const data = remoteMessage.data as Record<string, string> | undefined;
+      const title = remoteMessage.notification?.title || data?.title || 'Moksha Sewa Volunteer Update';
+      const body = remoteMessage.notification?.body || data?.body || '';
 
       // Show the in-app banner (see InAppNotificationBanner)
       inAppNotificationBus.emit({ title, body, data: remoteMessage.data });
@@ -223,7 +295,18 @@ class PushNotificationService {
       this.openNotificationsFromTap();
     });
 
-    // 5. Notification opened from quit/killed state
+    // 5. "View Details" on the native alert popup (app was in background or closed)
+    this.openPendingAlert();
+    AppState.addEventListener('change', state => {
+      if (state === 'active') {
+        this.openPendingAlert();
+      }
+    });
+
+    // 6. Let the alert pop up over other apps and the lock screen
+    this.askAlertPermissions().catch(() => {});
+
+    // 7. Notification opened from quit/killed state
     getInitialNotification(messaging)
       .then((remoteMessage: RemoteMessage | null) => {
         if (remoteMessage) {

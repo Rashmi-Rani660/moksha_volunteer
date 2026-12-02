@@ -1,9 +1,14 @@
 package com.mokshasewavolunteer
 
 import android.app.Application
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.content.ContentResolver
 import android.content.Context
+import android.graphics.Color
+import android.media.AudioAttributes
+import android.net.Uri
 import android.os.Build
 import com.facebook.react.PackageList
 import com.facebook.react.ReactApplication
@@ -27,20 +32,43 @@ class MainApplication : Application(), ReactApplication {
     super.onCreate()
     loadReactNative(this)
     createNotificationChannel()
+    MokshaAlert.createChannels(this)
+    MokshaAlert.trackAppVisibility(this)
   }
 
-  /** Channel the backend's push notifications are sent on (see pushNotification.service.ts). */
+  /**
+   * Channel the backend's push notifications are sent on (see pushNotification.service.ts):
+   * heads-up popup, the Moksha Sewa alert chime, a firm vibration pattern and the gold LED.
+   * Android fixes a channel's sound once it exists, so a new sound needs a new channel id;
+   * the old "moksha_notifications" channel (default sound) is removed.
+   */
   private fun createNotificationChannel() {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
     val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    manager.deleteNotificationChannel("moksha_notifications")
+    val sound = Uri.parse("${ContentResolver.SCHEME_ANDROID_RESOURCE}://$packageName/${R.raw.moksha_alert}")
+    val attributes = AudioAttributes.Builder()
+      .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+      .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+      .build()
     val channel = NotificationChannel(
-      "moksha_notifications",
-      "Moksha Sewa updates",
+      ALERT_CHANNEL_ID,
+      "Moksha Sewa alerts",
       NotificationManager.IMPORTANCE_HIGH,
     ).apply {
       description = "Task assignments, case updates and alerts"
+      setSound(sound, attributes)
       enableVibration(true)
+      vibrationPattern = MokshaAlertPlayer.VIBRATION
+      enableLights(true)
+      lightColor = Color.parseColor("#D9A21B")
+      lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+      setShowBadge(true)
     }
     manager.createNotificationChannel(channel)
+  }
+
+  companion object {
+    const val ALERT_CHANNEL_ID = "moksha_alerts"
   }
 }

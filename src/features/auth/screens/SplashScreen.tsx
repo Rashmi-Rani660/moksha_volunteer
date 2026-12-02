@@ -72,10 +72,19 @@ export const SplashScreen: React.FC = () => {
     const signedIn = await session;
     // A push notification tapped while the app was starting: land on Notifications, above Home.
     const openNotifications = pushNotificationService.consumePendingNotificationOpen();
+    // "View Details" on the alert popup while the app was closed: open that task, above Home.
+    const alert = await pushNotificationService.consumePendingAlert();
     if (signedIn) {
       pushNotificationService.setAppReady(true);
+      if (alert?.taskId) {
+        navigation.reset({
+          index: 1,
+          routes: [{ name: 'Home' }, { name: 'TaskDetails', params: { taskId: String(alert.taskId) } }],
+        });
+        return;
+      }
       navigation.reset(
-        openNotifications
+        openNotifications || alert
           ? { index: 1, routes: [{ name: 'Home' }, { name: 'Notifications' }] }
           : { index: 0, routes: [{ name: 'Home' }] },
       );

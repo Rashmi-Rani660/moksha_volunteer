@@ -4,6 +4,12 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Task alert popup over the lock screen and over other apps (MokshaAlert). -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- Keeps the alert chime ringing until "View Details" (MokshaAlertService). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
@@ -42,7 +48,7 @@
         tools:replace="android:resource" />
       <meta-data
         android:name="com.google.firebase.messaging.default_notification_channel_id"
-        android:value="moksha_notifications"
+        android:value="moksha_alerts"
         tools:replace="android:value" />
       <activity
         android:name=".MainActivity"
@@ -56,5 +62,26 @@
             <category android:name="android.intent.category.LAUNCHER" />
         </intent-filter>
       </activity>
+      <activity
+        android:name=".MokshaAlertActivity"
+        android:theme="@style/Theme.MokshaAlert"
+        android:launchMode="singleTask"
+        android:taskAffinity="com.mokshasewavolunteer.alert"
+        android:excludeFromRecents="true"
+        android:showWhenLocked="true"
+        android:turnScreenOn="true"
+        android:exported="false" />
+      <service
+        android:name=".MokshaAlertService"
+        android:exported="false"
+        android:foregroundServiceType="mediaPlayback" />
+      <receiver
+        android:name=".MokshaAlertReceiver"
+        android:exported="true"
+        android:permission="com.google.android.c2dm.permission.SEND">
+        <intent-filter>
+          <action android:name="com.google.android.c2dm.intent.RECEIVE" />
+        </intent-filter>
+      </receiver>
     </application>
 </manifest>

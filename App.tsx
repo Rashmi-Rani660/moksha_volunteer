@@ -8,7 +8,8 @@ import { TaskProgressProvider } from './src/features/tasks/progress/store';
 import { InAppNotificationBanner } from './src/components/common/InAppNotificationBanner';
 import { pushNotificationService } from './src/services/notifications/pushNotificationService';
 
-function App(): React.JSX.Element {
+/** alertData: launch option from MainActivity when the app is opened from an alert's View Details. */
+function App({ alertData }: { alertData?: string }): React.JSX.Element {
   useEffect(() => {
     pushNotificationService.init().catch(() => {});
     pushNotificationService.logTokenForDev();
@@ -22,7 +23,7 @@ function App(): React.JSX.Element {
       <LanguageProvider>
         <BackgroundMusicProvider>
           <TaskProgressProvider>
-            <RootNavigator />
+            <RootNavigator alertData={alertData} />
             <InAppNotificationBanner />
           </TaskProgressProvider>
         </BackgroundMusicProvider>
