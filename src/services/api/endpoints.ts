@@ -2,10 +2,10 @@
 // Physical device on the same Wi-Fi as the Mac: 'http://192.168.0.119:5003/api/v1'
 // iOS Simulator:    'http://localhost:5003/api/v1'
 // Android Emulator: 'http://10.0.2.2:5003/api/v1'
-export const API_BASE_URL = 'http://192.168.0.128:5003/api/v1';
+// export const API_BASE_URL = 'http://192.168.0.128:5003/api/v1';
 // TEMPORARY test build: backend on a laptop through ngrok (changes every time ngrok restarts). NOT for main.
 // export const API_BASE_URL = 'https://mariel-rewarding-nonspuriously.ngrok-free.dev/api/v1';
-// export const API_BASE_URL = 'https://api.mokshasewa.org/api/v1';
+export const API_BASE_URL = 'https://api.mokshasewa.org/api/v1';
 // export const API_BASE_URL = 'http://192.168.0.105:5003/api/v1';
 // LOCAL USB test (adb reverse tcp:5003 tcp:5003):
 // export const API_BASE_URL = 'http://localhost:5003/api/v1';
