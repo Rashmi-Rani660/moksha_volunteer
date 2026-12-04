@@ -126,7 +126,10 @@ const captureLocation = async (): Promise<UploadedFile[]> => {
 export const pickEvidence = async (
   kind: EvidenceKind,
   source: UploadSource,
+  /** Chat: shrink photos (like WhatsApp) so they upload in seconds. */
+  options: { compress?: boolean } = {},
 ): Promise<UploadedFile[]> => {
+  const shrink = options.compress && kind !== 'video' ? { maxWidth: 1600, maxHeight: 1600, quality: 0.7 as const } : {};
   if (source === 'location') {
     return captureLocation();
   }
@@ -162,12 +165,21 @@ export const pickEvidence = async (
   }
 
   if (source === 'camera-system') {
+    // CAMERA is declared in the manifest, so Android needs it granted at runtime before the
+    // system camera can be opened.
+    if (Platform.OS === 'android') {
+      const granted = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.CAMERA);
+      if (granted !== PermissionsAndroid.RESULTS.GRANTED) {
+        throw new Error(tr('Permission was denied. Please allow access and try again.'));
+      }
+    }
     const response = await launchCamera({
       mediaType,
       quality: 0.8,
       videoQuality: 'medium',
       durationLimit: 30,
       saveToPhotos: false,
+      ...shrink,
     });
     return fromPickerResponse(response, kind);
   }
@@ -177,6 +189,7 @@ export const pickEvidence = async (
     mediaType,
     selectionLimit: kind === 'video' ? 1 : 0,
     quality: 0.8,
+    ...shrink,
   });
   return fromPickerResponse(response, kind);
 };

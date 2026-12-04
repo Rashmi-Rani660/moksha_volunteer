@@ -41,6 +41,8 @@ export interface TeamMessage {
   /** The sender unshared the file of this message. */
   removed: boolean;
   at: number;
+  /** Still uploading from this phone (shown at once with a clock, like WhatsApp). */
+  pending?: boolean;
 }
 
 export interface TeamConversation {
@@ -189,15 +191,58 @@ export const sendLocation = async (conversationId: string, location: { title: st
   addMessage(res.data);
 };
 
-/** A photo or file; it also lands in the other person's Shared Documents. */
-export const sendFile = async (conversationId: string, file: { uri: string; name: string; type: string }): Promise<void> => {
-  const form = new FormData();
-  form.append('file', { uri: file.uri, name: file.name, type: file.type } as any);
-  const res = await apiClient.post<TeamMessage>(`${BASE}/conversations/${conversationId}/messages`, form, {
-    headers: { 'Content-Type': 'multipart/form-data' },
-    timeout: 180000,
+const removeMessage = (conversationId: string, id: string) => {
+  const list = messages[conversationId];
+  if (list) {
+    messages = { ...messages, [conversationId]: list.filter(item => item.id !== id) };
+    emit();
+  }
+};
+
+let localSeq = 0;
+
+/** Files this phone sent: server link -> the phone's own copy, so they show at once (like WhatsApp). */
+const localCopies = new Map<string, string>();
+export const localCopyOf = (url: string) => localCopies.get(url);
+
+/**
+ * A photo, video or file; it also lands in the other person's Shared Documents. It shows in the chat
+ * straight away (from the phone's own copy, with a clock) while it uploads.
+ */
+export const sendFile = async (
+  conversationId: string,
+  file: { uri: string; name: string; type: string; size?: number },
+  senderId: string,
+): Promise<void> => {
+  const localId = `local-${Date.now()}-${localSeq++}`;
+  addMessage({
+    id: localId,
+    conversationId,
+    senderId,
+    kind: file.type.startsWith('image/') ? 'image' : 'file',
+    file: { url: file.uri, name: file.name, size: file.size, mimeType: file.type },
+    deliveredTo: [senderId],
+    readBy: [senderId],
+    removed: false,
+    at: Date.now(),
+    pending: true,
   });
-  addMessage(res.data);
+  try {
+    const form = new FormData();
+    form.append('file', { uri: file.uri, name: file.name, type: file.type } as any);
+    const res = await apiClient.post<TeamMessage>(`${BASE}/conversations/${conversationId}/messages`, form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 300000,
+    });
+    if (res.data.file?.url) {
+      localCopies.set(res.data.file.url, file.uri);
+    }
+    removeMessage(conversationId, localId);
+    addMessage(res.data);
+  } catch (error) {
+    removeMessage(conversationId, localId);
+    throw error;
+  }
 };
 
 export const markRead = async (conversationId: string): Promise<void> => {
@@ -348,3 +393,25 @@ AppState.addEventListener('change', state => {
     refreshConversations().catch(() => {});
   }
 });
+
+/** Some pickers give the name URL-encoded ("%E0%A4..."); show and send it readable. */
+export const readableName = (name: string) => {
+  try {
+    return decodeURIComponent(name);
+  } catch {
+    return name;
+  }
+};
+
+/**
+ * Cloudinary's second address (served by Akamai, not Cloudflare). Some networks cannot reach
+ * res.cloudinary.com at all; the same file then still loads from here.
+ */
+export const cdnMirror = (url: string) => url.replace('://res.cloudinary.com/', '://res-1.cloudinary.com/');
+
+/** Once the first address failed on this network, the rest of the session goes straight to the mirror. */
+let mirrorFirst = false;
+export const preferMirror = () => mirrorFirst;
+export const switchToMirror = () => {
+  mirrorFirst = true;
+};

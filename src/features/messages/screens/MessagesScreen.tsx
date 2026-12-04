@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { Image, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { MainScreenFrame } from '../../../components/layout/MainScreenFrame';
 import { useTabBarHeight } from '../../../components/navigation/BottomTabBar';
@@ -12,7 +12,8 @@ import { PersonIcon } from '../../profile/ProfileIcons';
 import { MegaphoneIcon } from '../../profile/SettingsIcons';
 import { getMyUserId } from '../../profile/staff';
 import { MessageThread } from '../data';
-import { TeamPerson, refreshConversations, useTeamConversations } from '../teamChat';
+import { toAbsoluteUrl } from '../../profile/staff';
+import { TeamPerson, cdnMirror, preferMirror, readableName, switchToMirror, refreshConversations, useTeamConversations } from '../teamChat';
 import { ContactPicker, ROLE_TINT } from '../components/ContactPicker';
 import { formatTime } from '../../tasks/data';
 
@@ -45,7 +46,12 @@ export const MessagesScreen: React.FC = () => {
           return {
             id: item.id,
             name: item.peer!.name,
-            message: last.kind === 'image' ? 'Photo' : last.text ?? '',
+            message:
+              last.kind === 'image'
+                ? 'Photo'
+                : /voice-\d+s-\d+\.m4a/i.test(last.text ?? '')
+                ? '🎤 Voice message'
+                : readableName(last.text ?? ''),
             tag: item.peer!.role === 'volunteer' ? ('Volunteer' as const) : ('Staff' as const),
             group: 'team' as const,
             time: formatTime(item.lastMessageAt!),
@@ -54,11 +60,13 @@ export const MessagesScreen: React.FC = () => {
             avatar: 'person' as const,
             tint: tint.bg,
             tintColor: tint.color,
+            photo: toAbsoluteUrl(item.peer!.avatarUrl ?? ''),
           };
         }),
     [conversations, me],
   );
   const [query, setQuery] = useState('');
+  const [brokenPhotos, setBrokenPhotos] = useState<Record<string, number>>({});
   const [pickerOpen, setPickerOpen] = useState(false);
 
   const unreadOf = (item: MessageThread) => item.unread;
@@ -83,7 +91,25 @@ export const MessagesScreen: React.FC = () => {
     <View style={[styles.avatar, { width: s(88), height: s(88), borderRadius: s(44), backgroundColor: item.tint }]}>
       {item.avatar === 'team' && <GroupIcon size={s(40)} color={item.tintColor} />}
       {item.avatar === 'announcement' && <MegaphoneIcon size={s(40)} color={item.tintColor} />}
-      {item.avatar === 'person' && <PersonIcon size={s(48)} color={item.tintColor} />}
+      {item.avatar === 'person' && (item.photo && (brokenPhotos[item.photo] ?? 0) < 2 ? (
+        <Image
+          source={{
+            uri: (brokenPhotos[item.photo] ?? 0) === 1 || preferMirror() ? cdnMirror(item.photo) : item.photo,
+          }}
+          style={{ width: s(88), height: s(88), borderRadius: s(44) }}
+          resizeMode="cover"
+          onError={() => {
+            const mirrored = (brokenPhotos[item.photo!] ?? 0) === 1 || preferMirror();
+            if (!mirrored && cdnMirror(item.photo!) !== item.photo) {
+              switchToMirror();
+            }
+            // First failure: try the mirror; second: show the icon.
+            setBrokenPhotos(value => ({ ...value, [item.photo!]: mirrored ? 2 : 1 }));
+          }}
+        />
+      ) : (
+        <PersonIcon size={s(48)} color={item.tintColor} />
+      ))}
     </View>
   );
 
@@ -97,8 +123,8 @@ export const MessagesScreen: React.FC = () => {
         active="home"
       >
         {/* Search */}
-        <View style={[styles.search, { height: s(66), borderRadius: s(33), paddingHorizontal: s(20) }]}>
-          <SearchIcon size={s(30)} color={BODY} />
+        <View style={[styles.search, { height: s(84), borderRadius: s(42), paddingHorizontal: s(26) }]}>
+          <SearchIcon size={s(36)} color={BODY} />
           <TextInput
             value={query}
             onChangeText={setQuery}
@@ -106,7 +132,7 @@ export const MessagesScreen: React.FC = () => {
             placeholderTextColor="#7C8CA6"
             allowFontScaling={false}
             returnKeyType="search"
-            style={[styles.searchInput, { fontSize: fs(22), marginLeft: s(12) }]}
+            style={[styles.searchInput, { fontSize: fs(26), marginLeft: s(16) }]}
           />
         </View>
 
@@ -128,21 +154,26 @@ export const MessagesScreen: React.FC = () => {
                 onPress={() => open(item)}
                 accessibilityRole="button"
                 accessibilityLabel={`${t(item.name)}. ${t(item.message)}`}
-                style={[styles.row, index > 0 && styles.rowDivider, { paddingVertical: s(14) }]}
+                style={[
+                  styles.row,
+                  styles.card,
+                  unread > 0 && styles.cardUnread,
+                  { padding: s(18), borderRadius: s(20), marginTop: index > 0 ? s(14) : s(4) },
+                ]}
               >
                 {renderAvatar(item)}
                 <View style={[styles.flex, { marginLeft: s(16) }]}>
                   <Text
                     allowFontScaling={false}
                     numberOfLines={1}
-                    style={[unread > 0 ? styles.nameUnread : styles.name, { fontSize: fs(26), lineHeight: fs(32) }]}
+                    style={[unread > 0 ? styles.nameUnread : styles.name, { fontSize: fs(30), lineHeight: fs(37) }]}
                   >
                     {t(item.name)}
                   </Text>
                   <Text
                     allowFontScaling={false}
                     numberOfLines={2}
-                    style={[unread > 0 ? styles.previewUnread : styles.preview, { fontSize: fs(21), lineHeight: fs(28), marginTop: s(2) }]}
+                    style={[unread > 0 ? styles.previewUnread : styles.preview, { fontSize: fs(24), lineHeight: fs(32), marginTop: s(4) }]}
                   >
                     {item.sent ? `${t('You')}: ` : ''}
                     {t(item.message)}
@@ -152,7 +183,7 @@ export const MessagesScreen: React.FC = () => {
                   <Text
                     allowFontScaling={false}
                     numberOfLines={1}
-                    style={[unread > 0 ? styles.timeUnread : styles.time, { fontSize: fs(20) }]}
+                    style={[unread > 0 ? styles.timeUnread : styles.time, { fontSize: fs(22) }]}
                   >
                     {timeText}
                   </Text>
@@ -208,8 +239,18 @@ const styles = StyleSheet.create({
   searchInput: { flex: 1, padding: 0, fontFamily: typography.fonts.regular, color: NAVY },
   empty: { fontFamily: typography.fonts.medium, color: BODY, textAlign: 'center' },
   row: { flexDirection: 'row', alignItems: 'center' },
-  rowDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#D6DEEC' },
-  avatar: { alignItems: 'center', justifyContent: 'center' },
+  card: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#DDE5F2',
+    shadowColor: '#0B2A5B',
+    shadowOpacity: 0.1,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 3,
+  },
+  cardUnread: { backgroundColor: '#EEF4FF', borderColor: '#B9CDF0' },
+  avatar: { alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   name: { fontFamily: typography.fonts.semibold, color: NAVY },
   nameUnread: { fontFamily: typography.fonts.bold, color: NAVY },
   preview: { fontFamily: typography.fonts.regular, color: '#5B6B84' },

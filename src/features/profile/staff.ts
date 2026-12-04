@@ -54,7 +54,7 @@ const formatPhone = (phone?: string): string => {
 };
 
 /** The API may return a relative path for the photo; make it a full address. */
-const toAbsoluteUrl = (url: string): string => {
+export const toAbsoluteUrl = (url: string): string => {
   if (!url) {
     return '';
   }

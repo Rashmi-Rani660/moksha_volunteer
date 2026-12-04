@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   Image,
   Keyboard,
@@ -13,6 +14,7 @@ import {
   TextInput,
   TouchableOpacity,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -21,9 +23,12 @@ import { NavigationProp, ScreenRouteProp } from '../../../navigation/types';
 import { useDesignScale } from '../../../theme/responsive';
 import { useT } from '../../../i18n';
 import { typography } from '../../../theme/typography';
+import Video from 'react-native-video';
 import {
   CameraIcon,
   ChevronLeftIcon,
+  ClockIcon,
+  VideoIcon,
   FileTextIcon,
   GroupIcon,
   ImageIcon,
@@ -50,14 +55,34 @@ import {
   usePresence,
   useTeamMessages,
   watchPresence,
+  readableName,
+  cdnMirror,
+  localCopyOf,
+  preferMirror,
+  switchToMirror,
 } from '../../messages/teamChat';
 import { ROLE_TINT } from '../../messages/components/ContactPicker';
+import { PdfPage, openFileInApp, openFileWith, renderPdfPages } from '../../../services/fileOpener';
+import {
+  askMicPermission,
+  cancelRecording,
+  clock,
+  isVoiceFile,
+  recordingLevel,
+  startRecording,
+  stopRecording,
+  voiceSeconds,
+  voiceSupported,
+} from '../../../services/voiceRecorder';
+import { toAbsoluteUrl } from '../../profile/staff';
 
 const NAVY = '#082855';
 const BODY = '#3C4F6B';
+const META = '#5E6E86';
 const BLUE = '#1E56A0';
 const CHAT_BG = '#EAF0F8';
 const MINE = '#D6E6FB';
+const THEIRS = '#FFFFFF';
 
 /** Chat column and bottom sheets stay this wide (dp) on tablets and are centred. */
 const MAX_COLUMN_WIDTH = 820;
@@ -100,6 +125,181 @@ const dayLabel = (at: number, todayText: string, yesterdayText: string) => {
   return text;
 };
 
+const MIME_BY_EXT: Record<string, string> = {
+  pdf: 'application/pdf',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  mp4: 'video/mp4',
+  webm: 'video/webm',
+};
+
+/** The file's real type (pickers sometimes give none or "octet-stream"); PDFs always end in .pdf. */
+const normaliseFile = (rawName: string, mimeType: string | undefined, fallback: string) => {
+  const name = readableName(rawName);
+  const ext = (name.split('.').length > 1 ? name.split('.').pop() ?? '' : '').toLowerCase();
+  const type = mimeType && mimeType !== 'application/octet-stream' ? mimeType : MIME_BY_EXT[ext] ?? fallback;
+  const fixedName = type === 'application/pdf' && ext !== 'pdf' ? `${name}.pdf` : name;
+  return { name: fixedName, type };
+};
+
+const isVideoFile = (file?: { url: string; mimeType?: string }) =>
+  !!file && ((file.mimeType ?? '').startsWith('video/') || file.url.includes('/video/upload/'));
+
+/** Cloudinary makes a still from a video when the link ends in .jpg. */
+const videoPoster = (url: string) =>
+  url.startsWith('http') && url.includes('/video/upload/') ? url.replace(/\.[a-z0-9]+$/i, '.jpg') : undefined;
+
+/** An image or video that switches to Cloudinary's second address when the first will not load. */
+const firstUri = (url: string) => localCopyOf(url) ?? (preferMirror() ? cdnMirror(url) : url);
+
+const useMirrorUri = (url: string) => {
+  const [uri, setUri] = useState(() => firstUri(url));
+  useEffect(() => setUri(firstUri(url)), [url]);
+  const onError = () => {
+    if (uri === url) {
+      switchToMirror();
+    }
+    setUri(cdnMirror(url));
+  };
+  return { uri, onError };
+};
+
+const ChatImage = ({ url, onError: onFail, ...props }: { url: string } & Omit<React.ComponentProps<typeof Image>, 'source'>) => {
+  const { uri, onError } = useMirrorUri(url);
+  return (
+    <Image
+      {...props}
+      source={{ uri }}
+      onError={event => {
+        if (uri === url && cdnMirror(url) !== url) {
+          onError();
+        } else {
+          onFail?.(event);
+        }
+      }}
+    />
+  );
+};
+
+const ChatVideo = ({ url, ...props }: { url: string } & Omit<React.ComponentProps<typeof Video>, 'source'>) => {
+  const { uri, onError } = useMirrorUri(url);
+  return <Video {...props} source={{ uri }} onError={onError} />;
+};
+
+/** A voice message, like WhatsApp: play / pause, a progress line and the time. */
+const VoiceBubble = ({
+  url,
+  name,
+  pending,
+  mine,
+  width,
+  s,
+  fs,
+}: {
+  url: string;
+  name: string;
+  pending?: boolean;
+  mine: boolean;
+  width: number;
+  s: (n: number) => number;
+  fs: (n: number) => number;
+}) => {
+  const { uri, onError } = useMirrorUri(url);
+  const player = useRef<React.ComponentRef<typeof Video>>(null);
+  const [playing, setPlaying] = useState(false);
+  const [position, setPosition] = useState(0);
+  const [duration, setDuration] = useState(voiceSeconds(name));
+  const [loading, setLoading] = useState(false);
+  const progress = duration > 0 ? Math.min(1, position / duration) : 0;
+  const accent = mine ? '#1E56A0' : '#1B7F3B';
+
+  return (
+    <View style={[styles.voiceRow, { width, paddingVertical: s(6), paddingHorizontal: s(4) }]}>
+      <TouchableOpacity
+        onPress={() => {
+          if (!playing) {
+            setLoading(position === 0);
+          }
+          setPlaying(value => !value);
+        }}
+        disabled={pending}
+        hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+        accessibilityRole="button"
+        accessibilityLabel={playing ? 'Pause' : 'Play'}
+        style={[styles.voicePlay, { width: s(70), height: s(70), borderRadius: s(35), backgroundColor: accent }]}
+      >
+        {pending || (playing && loading) ? (
+          <ActivityIndicator color="#FFFFFF" />
+        ) : playing ? (
+          <Svg width={s(34)} height={s(34)} viewBox="0 0 24 24">
+            <Path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" fill="#FFFFFF" />
+          </Svg>
+        ) : (
+          <Svg width={s(34)} height={s(34)} viewBox="0 0 24 24">
+            <Path d="M8 5.5v13l11-6.5z" fill="#FFFFFF" />
+          </Svg>
+        )}
+      </TouchableOpacity>
+      <View style={[styles.flex, { marginLeft: s(14) }]}>
+        <View style={[styles.voiceTrack, { height: s(6), borderRadius: s(3) }]}>
+          <View style={[styles.voiceFill, { width: `${progress * 100}%`, borderRadius: s(3), backgroundColor: accent }]} />
+          <View
+            style={[
+              styles.voiceKnob,
+              { left: `${progress * 100}%`, width: s(20), height: s(20), borderRadius: s(10), marginLeft: -s(10), top: -s(7), backgroundColor: accent },
+            ]}
+          />
+        </View>
+        <View style={[styles.voiceMeta, { marginTop: s(10) }]}>
+          <MicGlyph size={s(26)} color={accent} />
+          <Text allowFontScaling={false} style={[styles.voiceTime, { fontSize: fs(21), marginLeft: s(6) }]}>
+            {clock(playing || position > 0 ? position : duration)}
+          </Text>
+        </View>
+      </View>
+      {!pending ? (
+        <Video
+          ref={player}
+          source={{ uri }}
+          paused={!playing}
+          playInBackground={false}
+          ignoreSilentSwitch="ignore"
+          progressUpdateInterval={250}
+          onLoad={event => {
+            setLoading(false);
+            if (event.duration > 0) {
+              setDuration(event.duration);
+            }
+          }}
+          onProgress={event => {
+            setLoading(false);
+            setPosition(event.currentTime);
+          }}
+          onEnd={() => {
+            setPlaying(false);
+            setPosition(0);
+            player.current?.seek(0);
+          }}
+          onError={() => {
+            setLoading(false);
+            onError();
+          }}
+          style={styles.hiddenPlayer}
+        />
+      ) : null}
+    </View>
+  );
+};
+
+const MicGlyph = ({ size, color }: { size: number; color: string }) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Rect x={9} y={3} width={6} height={11} rx={3} fill={color} />
+    <Path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7" stroke={color} strokeWidth={1.9} strokeLinecap="round" />
+  </Svg>
+);
+
 const sizeOf = (bytes?: number) => {
   if (!bytes) {
     return '';
@@ -114,8 +314,12 @@ const TICK_BLUE = '#2F80ED';
  * WhatsApp-style ticks on my messages: one grey tick = sent (the other person is offline), two grey
  * ticks = reached their phone, two blue ticks = they read it.
  */
-const MessageTicks: React.FC<{ size: number; state: 'sent' | 'delivered' | 'read' }> = ({ size, state }) => {
-  const color = state === 'read' ? TICK_BLUE : TICK_GREY;
+const MessageTicks: React.FC<{ size: number; state: 'sent' | 'delivered' | 'read'; grey?: string }> = ({
+  size,
+  state,
+  grey = TICK_GREY,
+}) => {
+  const color = state === 'read' ? TICK_BLUE : grey;
   if (state === 'sent') {
     return (
       <Svg width={size} height={size} viewBox="0 0 20 20" fill="none">
@@ -160,6 +364,34 @@ const MapThumb: React.FC<{ width: number; height: number }> = ({ width, height }
   </Svg>
 );
 
+/** The little corner tail on the first bubble of a run, like WhatsApp. */
+const BubbleTail: React.FC<{ mine: boolean; width: number; color: string }> = ({ mine, width, color }) => (
+  <Svg
+    width={width}
+    height={width * 1.25}
+    viewBox="0 0 8 10"
+    style={[styles.tail, mine ? { right: -width + 1 } : { left: -width + 1 }]}
+  >
+    <Path d={mine ? 'M0 0H6.6C7.6 0 8 1 7.3 1.7L0 10Z' : 'M8 0H1.4C0.4 0 0 1 0.7 1.7L8 10Z'} fill={color} />
+  </Svg>
+);
+
+const SmileyIcon: React.FC<{ size: number; color: string }> = ({ size, color }) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Circle cx="12" cy="12" r="9" stroke={color} strokeWidth={1.8} />
+    <Circle cx="9" cy="10" r="1.2" fill={color} />
+    <Circle cx="15" cy="10" r="1.2" fill={color} />
+    <Path d="M8 14.5c1 1.4 2.4 2.1 4 2.1s3-.7 4-2.1" stroke={color} strokeWidth={1.8} strokeLinecap="round" />
+  </Svg>
+);
+
+const KeyboardIcon: React.FC<{ size: number; color: string }> = ({ size, color }) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Rect x="2.5" y="6" width="19" height="12" rx="2" stroke={color} strokeWidth={1.8} />
+    <Path d="M6 10h.01M9.5 10h.01M13 10h.01M16.5 10h.01M8 14h8" stroke={color} strokeWidth={1.8} strokeLinecap="round" />
+  </Svg>
+);
+
 /** Who the chat is with: a staff member or volunteer. */
 interface Peer {
   key: string;
@@ -169,6 +401,8 @@ interface Peer {
   tint: string;
   tintColor: string;
   initials: string;
+  /** Profile photo, when the person has one. */
+  photo: string;
   /** Announcements are broadcast only. */
   readOnly?: boolean;
 }
@@ -231,8 +465,12 @@ export const ConversationScreen: React.FC = () => {
       tint: tint.bg,
       tintColor: tint.color,
       initials: initialsOf(name),
+      photo: toAbsoluteUrl(peerPerson?.avatarUrl ?? ''),
     };
   }, [peerPerson, params?.userId, typing, presence, t]);
+  const [photoFailed, setPhotoFailed] = useState(false);
+  const [photoOpen, setPhotoOpen] = useState(false);
+  const showPhoto = !!peer.photo && !photoFailed;
 
   const messages = useTeamMessages(conversationId);
 
@@ -253,7 +491,26 @@ export const ConversationScreen: React.FC = () => {
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [attachOpen, setAttachOpen] = useState(false);
   const [repliesOpen, setRepliesOpen] = useState(false);
+  /** Photo shown full screen inside the app. */
+  const [viewing, setViewing] = useState<TeamMessage | null>(null);
+  /** Message whose file is being downloaded to open. */
+  const [opening, setOpening] = useState<string | null>(null);
+  /** A PDF shown inside the app (its pages drawn by Android), like WhatsApp's preview. */
+  const [pdfView, setPdfView] = useState<{ url: string; name: string; type: string; pages: PdfPage[] } | null>(null);
+  const { width: windowWidth } = useWindowDimensions();
   const scroller = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  /** Opening the chat jumps straight to the latest message (no animation); later messages slide in. */
+  const settled = useRef(false);
+  const hasMessages = useRef(false);
+  const toBottom = () => {
+    scroller.current?.scrollToEnd({ animated: settled.current });
+    if (!settled.current) {
+      setTimeout(() => {
+        scroller.current?.scrollToEnd({ animated: false });
+        settled.current = hasMessages.current;
+      }, 250);
+    }
+  };
   const [keyboardOpen, setKeyboardOpen] = useState(false);
 
   useEffect(() => {
@@ -278,20 +535,48 @@ export const ConversationScreen: React.FC = () => {
   const attachIcon = Math.min(Math.max(s(96), 54), 78);
 
   const rows = useMemo(() => {
-    const result: Array<{ type: 'day'; key: string; at: number } | { type: 'msg'; key: string; msg: TeamMessage }> = [];
+    // `first` = first bubble of a run from the same person (gets the tail and more space above).
+    const result: Array<{ type: 'day'; key: string; at: number } | { type: 'msg'; key: string; msg: TeamMessage; first: boolean }> = [];
     let lastDay = '';
+    let lastSender = '';
     messages.forEach(msg => {
       const day = dayKey(msg.at);
       if (day !== lastDay) {
         result.push({ type: 'day', key: `d-${day}`, at: msg.at });
         lastDay = day;
+        lastSender = '';
       }
-      result.push({ type: 'msg', key: msg.id, msg });
+      result.push({ type: 'msg', key: msg.id, msg, first: msg.senderId !== lastSender });
+      lastSender = msg.senderId;
     });
     return result;
   }, [messages]);
+  hasMessages.current = rows.length > 0;
 
   const open = (url: string) => Linking.openURL(url).catch(() => Alert.alert(t('Unable to open this file.')));
+
+  /** PDFs and other files open in the phone's viewer app (downloaded first), not the browser. */
+  const openFile = (msg: TeamMessage) => {
+    const file = msg.file;
+    if (!file?.url) {
+      Alert.alert(file?.name ?? '', t('This file is not available offline.'));
+      return;
+    }
+    if (opening) {
+      return;
+    }
+    setOpening(msg.id);
+    const real = normaliseFile(file.name, file.mimeType, 'application/octet-stream');
+    const pages = real.type === 'application/pdf' ? renderPdfPages(file.url, real.name) : undefined;
+    const shown = pages
+      ? pages.then(list => setPdfView({ url: file.url, name: real.name, type: real.type, pages: list }))
+      : openFileInApp(file.url, real.name, real.type);
+    shown
+      .catch((error: { code?: string }) =>
+        Alert.alert(t(error?.code === 'no_app' ? 'No app found to open this file.' : 'Unable to open this file.')),
+      )
+      .finally(() => setOpening(null));
+  };
 
   const failed = (error: unknown) =>
     Alert.alert(t('Could not send'), (error as { message?: string } | null)?.message || t('Please try again.'));
@@ -309,6 +594,70 @@ export const ConversationScreen: React.FC = () => {
     });
   };
 
+  // Voice message, like WhatsApp: tap the mic, speak, then send or throw it away.
+  const [recording, setRecording] = useState(false);
+  const [recSeconds, setRecSeconds] = useState(0);
+  const [recLevel, setRecLevel] = useState(0);
+  const recStartedAt = useRef(0);
+  useEffect(() => {
+    if (!recording) {
+      return undefined;
+    }
+    const timer = setInterval(() => {
+      setRecSeconds((Date.now() - recStartedAt.current) / 1000);
+      recordingLevel()
+        .then(setRecLevel)
+        .catch(() => {});
+    }, 200);
+    return () => clearInterval(timer);
+  }, [recording]);
+  useEffect(() => () => void cancelRecording(), []);
+
+  const startVoice = async () => {
+    if (!conversationId || recording) {
+      return;
+    }
+    if (!(await askMicPermission())) {
+      Alert.alert(t('Microphone needed'), t('Allow the microphone to record a voice message.'));
+      return;
+    }
+    Keyboard.dismiss();
+    setEmojiOpen(false);
+    try {
+      await startRecording();
+      recStartedAt.current = Date.now();
+      setRecSeconds(0);
+      setRecLevel(0);
+      setRecording(true);
+    } catch (error: any) {
+      Alert.alert(t('Could not record'), error?.message ?? t('Please try again.'));
+    }
+  };
+
+  const finishVoice = async (sendIt: boolean) => {
+    setRecording(false);
+    if (!sendIt) {
+      cancelRecording();
+      return;
+    }
+    try {
+      const clip = await stopRecording();
+      const seconds = Math.round(clip.durationMs / 1000);
+      if (seconds < 1 || !conversationId) {
+        return;
+      }
+      await sendFile(
+        conversationId,
+        { uri: clip.uri, name: `voice-${seconds}s-${Date.now()}.m4a`, type: 'audio/mp4', size: clip.size },
+        me,
+      );
+    } catch (error: any) {
+      if (error?.code !== 'too_short') {
+        failed(error);
+      }
+    }
+  };
+
   const onType = (value: string) => {
     setText(value);
     if (conversationId && value) {
@@ -316,25 +665,37 @@ export const ConversationScreen: React.FC = () => {
     }
   };
 
-  /** Photos and files go up one by one; each also shows in the other person's Shared Documents. */
-  const sendPicked = (kind: 'photo' | 'document', source: 'camera-system' | 'gallery' | 'files') =>
-    pickEvidence(kind, source)
-      .then(async files => {
-        for (const file of files) {
-          if (conversationId) {
-            await sendFile(conversationId, {
-              uri: file.uri,
-              name: file.name,
-              type: file.mimeType ?? (kind === 'photo' ? 'image/jpeg' : 'application/octet-stream'),
-            });
-          }
-        }
-      })
+  /**
+   * Photos (made smaller first), videos and PDFs show in the chat at once and upload side by side;
+   * each also lands in the other person's Shared Documents.
+   */
+  const sendPicked = (kind: 'photo' | 'video' | 'document', source: 'camera-system' | 'gallery' | 'files') =>
+    pickEvidence(kind, source, { compress: true })
+      .then(files =>
+        Promise.all(
+          files.map(file => {
+            if (!conversationId) {
+              return undefined;
+            }
+            const fallback = kind === 'photo' ? 'image/jpeg' : kind === 'video' ? 'video/mp4' : 'application/pdf';
+            const { name, type } = normaliseFile(file.name, file.mimeType, fallback);
+            return sendFile(conversationId, { uri: file.uri, name, type, size: file.size }, me);
+          }),
+        ),
+      )
       .catch(failed);
 
   const addPhoto = (source: 'camera-system' | 'gallery') => sendPicked('photo', source);
 
   const addDocument = () => sendPicked('document', 'files');
+
+  /** Like WhatsApp: record a new video or pick one from the gallery (up to 30 seconds when recording). */
+  const addVideo = () =>
+    Alert.alert(t('Video'), undefined, [
+      { text: t('Record video'), onPress: () => sendPicked('video', 'camera-system') },
+      { text: t('Choose from gallery'), onPress: () => sendPicked('video', 'gallery') },
+      { text: t('Cancel'), style: 'cancel' },
+    ]);
 
   const addLocation = () =>
     pickEvidence('location', 'location')
@@ -361,6 +722,7 @@ export const ConversationScreen: React.FC = () => {
   const attachments = [
     { key: 'camera', label: 'Camera', bg: '#E5E0FA', color: '#5B3FC0', icon: CameraIcon, onPress: afterClose(() => addPhoto('camera-system')) },
     { key: 'gallery', label: 'Gallery', bg: '#FBE3EC', color: '#B83A66', icon: ImageIcon, onPress: afterClose(() => addPhoto('gallery')) },
+    { key: 'video', label: 'Video', bg: '#FDE4D6', color: '#C2501B', icon: VideoIcon, onPress: afterClose(addVideo) },
     { key: 'doc', label: 'Document', bg: '#DDE8FA', color: BLUE, icon: FileTextIcon, onPress: afterClose(addDocument) },
     { key: 'loc', label: 'Location', bg: '#DFF3E6', color: '#1B7F3B', icon: PinIcon, onPress: afterClose(addLocation) },
     { key: 'reply', label: 'Quick Reply', bg: '#FFF1D6', color: '#B26A00', icon: MessageIcon, onPress: afterClose(() => setRepliesOpen(true)) },
@@ -368,7 +730,14 @@ export const ConversationScreen: React.FC = () => {
 
   const renderAvatar = (size: number, fontSize: number) => (
     <View style={[styles.avatar, { width: size, height: size, borderRadius: size / 2, backgroundColor: peer.tint }]}>
-      {peer.avatar === 'team' ? (
+      {showPhoto ? (
+        <ChatImage
+          url={peer.photo}
+          style={{ width: size, height: size, borderRadius: size / 2 }}
+          resizeMode="cover"
+          onError={() => setPhotoFailed(true)}
+        />
+      ) : peer.avatar === 'team' ? (
         <GroupIcon size={size * 0.52} color={peer.tintColor} />
       ) : peer.avatar === 'announcement' ? (
         <MegaphoneIcon size={size * 0.52} color={peer.tintColor} />
@@ -380,150 +749,233 @@ export const ConversationScreen: React.FC = () => {
     </View>
   );
 
-  const renderBubble = (msg: TeamMessage) => {
+  const metaFont = fs(21);
+  const tickSize = s(20);
+
+  const tickState = (msg: TeamMessage): 'sent' | 'delivered' | 'read' =>
+    msg.readBy.some(id => id !== me) ? 'read' : msg.deliveredTo.some(id => id !== me) ? 'delivered' : 'sent';
+
+  /** Time and ticks; `onMedia` = drawn over a photo in white. */
+  const renderMeta = (msg: TeamMessage, mine: boolean, onMedia = false) => (
+    <View style={styles.metaRow}>
+      <Text allowFontScaling={false} style={[styles.time, onMedia && styles.timeOnMedia, { fontSize: metaFont }]}>
+        {timeOf(msg.at)}
+      </Text>
+      {mine ? (
+        <View style={{ marginLeft: s(5) }}>
+          {msg.pending ? (
+            <ClockIcon size={tickSize * 0.85} color={onMedia ? '#FFFFFF' : TICK_GREY} />
+          ) : (
+            <MessageTicks size={tickSize} state={tickState(msg)} grey={onMedia ? '#FFFFFF' : TICK_GREY} />
+          )}
+        </View>
+      ) : null}
+    </View>
+  );
+
+  const renderBubble = (msg: TeamMessage, first: boolean) => {
     const mine = msg.senderId === me;
-    const time = (
-      <View style={styles.meta}>
-        <Text allowFontScaling={false} style={[styles.time, { fontSize: fs(17) }]}>
-          {timeOf(msg.at)}
-        </Text>
-        {mine ? (
-          <View style={{ marginLeft: s(6) }}>
-            <MessageTicks
-              size={s(18)}
-              state={
-                msg.readBy.some(id => id !== me) ? 'read' : msg.deliveredTo.some(id => id !== me) ? 'delivered' : 'sent'
-              }
-            />
-          </View>
-        ) : null}
-      </View>
-    );
+    const bg = mine ? MINE : THEIRS;
+    const padX = s(16);
+    const padTop = s(10);
+    const padBottom = s(8);
+    const isVoice = !msg.removed && msg.kind === 'file' && isVoiceFile(msg.file);
+    const isVideo = !isVoice && !msg.removed && msg.kind === 'file' && isVideoFile(msg.file);
+    // Photos and videos: picture fills the bubble, time drawn over it.
+    const isImage = !msg.removed && !!msg.file && (msg.kind === 'image' || isVideo);
+    const isText = msg.removed || msg.kind === 'text' || (!msg.file && !msg.location);
 
     let content: React.ReactNode;
     if (msg.removed) {
       content = (
-        <Text allowFontScaling={false} style={[styles.bubbleText, styles.removed, { fontSize: fs(22) }]}>
+        <Text allowFontScaling={false} style={[styles.bubbleText, styles.textPart, styles.removed, { fontSize: fs(28), lineHeight: fs(38) }]}>
           {t('This file was removed')}
         </Text>
       );
     } else if (msg.kind === 'location' && msg.location) {
       const { title, subtitle, url } = msg.location;
       content = (
-        <View>
-          <View style={[styles.mapBox, { width: mediaWidth, height: mediaWidth * 0.48, borderRadius: s(12) }]}>
-            <MapThumb width={mediaWidth} height={mediaWidth * 0.48} />
+        <TouchableOpacity activeOpacity={0.85} onPress={() => open(url)} accessibilityRole="button">
+          <View style={[styles.mapBox, { width: mediaWidth, height: mediaWidth * 0.5, borderRadius: s(12) }]}>
+            <MapThumb width={mediaWidth} height={mediaWidth * 0.5} />
           </View>
-          <View style={[styles.locationTitleRow, { marginTop: s(8) }]}>
-            <PinIcon size={s(26)} color={NAVY} />
-            <Text allowFontScaling={false} numberOfLines={1} style={[styles.locationTitle, { fontSize: fs(24), marginLeft: s(6) }]}>
+          <View style={{ width: mediaWidth, paddingHorizontal: s(8), paddingTop: s(8) }}>
+            <Text allowFontScaling={false} numberOfLines={1} style={[styles.locationTitle, { fontSize: fs(27) }]}>
               {title}
             </Text>
-          </View>
-          <Text allowFontScaling={false} numberOfLines={2} style={[styles.bubbleText, { fontSize: fs(21), marginTop: s(2) }]}>
-            {subtitle}
-          </Text>
-          <TouchableOpacity
-            activeOpacity={0.85}
-            onPress={() => open(url)}
-            accessibilityRole="button"
-            style={[styles.mapButton, { borderRadius: s(12), paddingHorizontal: s(14), paddingVertical: s(6), marginTop: s(8) }]}
-          >
-            <Text allowFontScaling={false} numberOfLines={1} style={[styles.mapButtonText, { fontSize: fs(20) }]}>
+            <Text allowFontScaling={false} numberOfLines={2} style={[styles.subText, { fontSize: fs(23), marginTop: s(2) }]}>
+              {subtitle}
+            </Text>
+            <Text allowFontScaling={false} numberOfLines={1} style={[styles.linkText, { fontSize: fs(23), marginTop: s(4) }]}>
               {t('View on Map')}
             </Text>
-          </TouchableOpacity>
-        </View>
+          </View>
+        </TouchableOpacity>
+      );
+    } else if (isVoice && msg.file) {
+      content = <VoiceBubble url={msg.file.url} name={msg.file.name} pending={msg.pending} mine={mine} width={mediaWidth} s={s} fs={fs} />;
+    } else if (isVideo && msg.file) {
+      const poster = videoPoster(msg.file.url);
+      const box = { width: mediaWidth, height: mediaWidth * 0.75, borderRadius: s(12) };
+      content = (
+        <TouchableOpacity
+          activeOpacity={0.9}
+          disabled={msg.pending}
+          onPress={() => setViewing(msg)}
+          accessibilityRole="button"
+          accessibilityLabel={msg.file.name}
+          style={[styles.videoBox, box]}
+        >
+          {poster ? <ChatImage url={poster} style={box} resizeMode="cover" /> : null}
+          <View style={[styles.playCircle, { width: s(96), height: s(96), borderRadius: s(48) }]}>
+            {msg.pending ? (
+              <ActivityIndicator color="#FFFFFF" />
+            ) : (
+              <Svg width={s(44)} height={s(44)} viewBox="0 0 24 24">
+                <Path d="M8 5.5v13l11-6.5z" fill="#FFFFFF" />
+              </Svg>
+            )}
+          </View>
+          {msg.file.size ? (
+            <Text allowFontScaling={false} style={[styles.videoSize, { fontSize: metaFont, left: s(12), bottom: s(10) }]}>
+              {sizeOf(msg.file.size)}
+            </Text>
+          ) : null}
+        </TouchableOpacity>
       );
     } else if (msg.kind === 'file' && msg.file) {
-      const { name, size, url: uri } = msg.file;
+      const { size } = msg.file;
+      const name = readableName(msg.file.name);
       const ext = (name.split('.').pop() ?? 'FILE').slice(0, 4).toUpperCase();
       content = (
         <TouchableOpacity
           activeOpacity={0.85}
-          onPress={() => (uri ? open(uri) : Alert.alert(name, t('This file is not available offline.')))}
+          onPress={() => openFile(msg)}
+          disabled={msg.pending}
           accessibilityRole="button"
-          style={[styles.fileCard, { borderRadius: s(12), padding: s(10) }]}
+          style={{ width: mediaWidth }}
         >
-          <View style={[styles.fileIcon, { width: s(54), height: s(60), borderRadius: s(8) }]}>
-            <Text allowFontScaling={false} style={[styles.fileIconText, { fontSize: fs(16) }]}>
-              {ext}
-            </Text>
-          </View>
-          <View style={[styles.flex, { marginLeft: s(12) }]}>
-            <Text allowFontScaling={false} numberOfLines={1} style={[styles.fileName, { fontSize: fs(22) }]}>
+          <View style={[styles.fileCard, mine ? styles.fileCardMine : styles.fileCardTheirs, { borderRadius: s(10), padding: s(12) }]}>
+            <View style={[styles.fileIcon, { width: s(50), height: s(60), borderRadius: s(6) }]}>
+              <Text allowFontScaling={false} style={[styles.fileIconText, { fontSize: fs(15) }]}>
+                {ext}
+              </Text>
+            </View>
+            <Text allowFontScaling={false} numberOfLines={2} style={[styles.fileName, { fontSize: fs(25), marginLeft: s(12) }]}>
               {name}
             </Text>
-            {size ? (
-              <Text allowFontScaling={false} style={[styles.bubbleText, { fontSize: fs(19) }]}>
-                {sizeOf(size)}
-              </Text>
-            ) : null}
+            {opening === msg.id || msg.pending ? (
+              <ActivityIndicator size="small" color={BLUE} style={{ width: s(40) }} />
+            ) : (
+            <Svg width={s(40)} height={s(40)} viewBox="0 0 24 24" fill="none">
+              <Circle cx="12" cy="12" r="10" stroke={META} strokeWidth={1.4} />
+              <Path d="M12 7v8m0 0l-3.5-3.5M12 15l3.5-3.5" stroke={META} strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" />
+            </Svg>
+            )}
           </View>
-          <Svg width={s(30)} height={s(30)} viewBox="0 0 24 24" fill="none">
-            <Path d="M12 4v11m0 0l-4-4m4 4l4-4M5 20h14" stroke={NAVY} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
-          </Svg>
+          <Text allowFontScaling={false} style={[styles.subText, { fontSize: metaFont, marginTop: s(6), marginLeft: s(4) }]}>
+            {[ext, sizeOf(size)].filter(Boolean).join(' • ')}
+          </Text>
         </TouchableOpacity>
       );
-    } else if (msg.kind === 'image' && msg.file) {
+    } else if (isImage && msg.file) {
       const uri = msg.file.url;
       content = (
-        <TouchableOpacity activeOpacity={0.9} onPress={() => open(uri)} accessibilityRole="button" accessibilityLabel={msg.file.name}>
-          <Image source={{ uri }} style={{ width: mediaWidth, height: mediaWidth, borderRadius: s(12) }} resizeMode="cover" />
+        <TouchableOpacity activeOpacity={0.9} onPress={() => setViewing(msg)} accessibilityRole="button" accessibilityLabel={msg.file.name}>
+          <ChatImage url={uri} style={{ width: mediaWidth, height: mediaWidth, borderRadius: s(12) }} resizeMode="cover" />
+          {msg.pending ? (
+            <View style={[styles.uploadingOverlay, { borderRadius: s(12) }]}>
+              <View style={[styles.playCircle, { width: s(96), height: s(96), borderRadius: s(48) }]}>
+                <ActivityIndicator color="#FFFFFF" />
+              </View>
+            </View>
+          ) : null}
         </TouchableOpacity>
       );
     } else {
       content = (
-        <Text allowFontScaling={false} style={[styles.bubbleText, { fontSize: fs(24), lineHeight: fs(32) }]}>
+        <Text allowFontScaling={false} style={[styles.bubbleText, styles.textPart, { fontSize: fs(29), lineHeight: fs(39) }]}>
           {msg.text}
         </Text>
       );
     }
 
     return (
-      <View style={[styles.line, mine ? styles.lineMine : styles.lineTheirs, { marginTop: s(8) }]}>
+      <View style={[styles.line, mine ? styles.lineMine : styles.lineTheirs, { marginTop: first ? s(12) : s(4) }]}>
         <View
           style={[
             styles.bubble,
-            mine ? styles.bubbleMine : styles.bubbleTheirs,
-            { maxWidth: bubbleMax, borderRadius: s(14), paddingHorizontal: s(14), paddingTop: s(10), paddingBottom: s(6) },
-            mine ? { borderTopRightRadius: s(4) } : { borderTopLeftRadius: s(4) },
+            {
+              backgroundColor: bg,
+              maxWidth: bubbleMax,
+              borderRadius: s(16),
+              ...(isImage
+                ? { padding: s(6) }
+                : isText
+                ? { paddingLeft: padX, paddingRight: padX, paddingTop: padTop, paddingBottom: padBottom }
+                : { padding: s(6), paddingBottom: s(8) }),
+            },
+            first && (mine ? { borderTopRightRadius: 0 } : { borderTopLeftRadius: 0 }),
           ]}
         >
-          {content}
-          {time}
+          {first ? <BubbleTail mine={mine} width={s(16)} color={bg} /> : null}
+          {isText ? (
+            // Text and time side by side; a long text pushes the time onto its own line on the right.
+            <View style={styles.textWrap}>
+              {content}
+              <View style={{ marginLeft: s(16), marginTop: s(4) }}>{renderMeta(msg, mine)}</View>
+            </View>
+          ) : (
+            content
+          )}
+          {isText ? null : isImage ? (
+            <View style={[styles.metaCorner, styles.metaOnMedia, { right: s(14), bottom: s(12), borderRadius: s(10), paddingHorizontal: s(8), paddingVertical: s(2) }]}>
+              {renderMeta(msg, mine, true)}
+            </View>
+          ) : (
+            <View style={[styles.metaBelow, { marginTop: s(2), marginRight: s(8) }]}>{renderMeta(msg, mine)}</View>
+          )}
         </View>
       </View>
     );
   };
 
   const hasText = text.trim().length > 0;
+  const iconColor = BODY;
 
   return (
     <View style={styles.root}>
       <StatusBar barStyle="dark-content" />
 
-      {/* Header: back, avatar, name and details, call, menu */}
-      <View style={[styles.header, { paddingTop: insets.top + s(8), paddingBottom: s(10) }]}>
-        <View style={[styles.headerInner, { paddingHorizontal: s(8) }]}>
-        <TouchableOpacity
-          onPress={() => navigation.goBack()}
-          hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-          accessibilityRole="button"
-          accessibilityLabel={t('Back')}
-          style={{ width: s(50), height: s(56), alignItems: 'center', justifyContent: 'center' }}
-        >
-          <ChevronLeftIcon size={s(38)} />
-        </TouchableOpacity>
-        {renderAvatar(s(70), fs(26))}
-        <View style={[styles.flex, { marginLeft: s(12) }]}>
-          <Text allowFontScaling={false} numberOfLines={1} style={[styles.title, { fontSize: fs(27) }]}>
-            {peer.name}
-          </Text>
-          <Text allowFontScaling={false} numberOfLines={1} style={[styles.subtitle, { fontSize: fs(19) }]}>
-            {peer.subtitle}
-          </Text>
-        </View>
+      {/* Header: back, avatar, name and online / last seen */}
+      <View style={[styles.header, { paddingTop: insets.top + s(6), paddingBottom: s(10) }]}>
+        <View style={[styles.headerInner, { paddingHorizontal: s(6) }]}>
+          <TouchableOpacity
+            onPress={() => navigation.goBack()}
+            hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+            accessibilityRole="button"
+            accessibilityLabel={t('Back')}
+            style={[styles.backButton, { paddingRight: s(4), height: s(80) }]}
+          >
+            <ChevronLeftIcon size={s(40)} />
+            {renderAvatar(s(76), fs(28))}
+          </TouchableOpacity>
+          <TouchableOpacity
+            activeOpacity={0.7}
+            disabled={!showPhoto}
+            onPress={() => setPhotoOpen(true)}
+            accessibilityRole="button"
+            style={[styles.flex, { marginLeft: s(16) }]}
+          >
+            <Text allowFontScaling={false} numberOfLines={1} style={[styles.title, { fontSize: fs(31) }]}>
+              {peer.name}
+            </Text>
+            {peer.subtitle ? (
+              <Text allowFontScaling={false} numberOfLines={1} style={[styles.subtitle, { fontSize: fs(22), marginTop: s(2) }]}>
+                {peer.subtitle}
+              </Text>
+            ) : null}
+          </TouchableOpacity>
         </View>
       </View>
 
@@ -532,42 +984,35 @@ export const ConversationScreen: React.FC = () => {
         <ScrollView
           ref={scroller}
           style={styles.flex}
-          contentContainerStyle={{ paddingHorizontal: s(14), paddingBottom: s(12) }}
+          contentContainerStyle={{ paddingHorizontal: s(30), paddingBottom: s(14), paddingTop: s(4) }}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
-          onContentSizeChange={() => scroller.current?.scrollToEnd({ animated: true })}
+          onContentSizeChange={toBottom}
+          onLayout={toBottom}
         >
           {rows.length === 0 ? (
-            <Text allowFontScaling={false} style={[styles.empty, { fontSize: fs(23), marginTop: s(60) }]}>
-              {t('No messages yet. Say hello!')}
-            </Text>
+            <View style={[styles.dayWrap, { marginTop: s(30) }]}>
+              <View style={[styles.emptyChip, { borderRadius: s(14), paddingHorizontal: s(20), paddingVertical: s(10) }]}>
+                <Text allowFontScaling={false} style={[styles.empty, { fontSize: fs(23) }]}>
+                  {t('No messages yet. Say hello!')}
+                </Text>
+              </View>
+            </View>
           ) : null}
           {rows.map(row =>
             row.type === 'day' ? (
-              <View key={row.key} style={[styles.dayWrap, { marginTop: s(14) }]}>
-                <View style={[styles.dayChip, { borderRadius: s(14), paddingHorizontal: s(16), paddingVertical: s(6) }]}>
-                  <Text allowFontScaling={false} style={[styles.dayText, { fontSize: fs(19) }]}>
+              <View key={row.key} style={[styles.dayWrap, { marginTop: s(16), marginBottom: s(4) }]}>
+                <View style={[styles.dayChip, { borderRadius: s(14), paddingHorizontal: s(18), paddingVertical: s(7) }]}>
+                  <Text allowFontScaling={false} style={[styles.dayText, { fontSize: fs(21) }]}>
                     {dayLabel(row.at, t('Today'), t('Yesterday'))}
                   </Text>
                 </View>
               </View>
             ) : (
-              <View key={row.key}>{renderBubble(row.msg)}</View>
+              <View key={row.key}>{renderBubble(row.msg, row.first)}</View>
             ),
           )}
         </ScrollView>
-
-        {emojiOpen && !peer.readOnly ? (
-          <View style={[styles.emojiTray, { paddingHorizontal: s(10), paddingVertical: s(8) }]}>
-            {EMOJIS.map(emoji => (
-              <TouchableOpacity key={emoji} onPress={() => setText(value => value + emoji)} style={styles.emojiButton} accessibilityRole="button">
-                <Text allowFontScaling={false} style={{ fontSize: fs(30) }}>
-                  {emoji}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        ) : null}
 
         {/* Input bar */}
         {peer.readOnly ? (
@@ -577,27 +1022,94 @@ export const ConversationScreen: React.FC = () => {
             </Text>
           </View>
         ) : (
-          <View style={[styles.inputBar, { paddingHorizontal: s(10), paddingTop: s(8), paddingBottom: keyboardOpen ? s(10) : Math.max(insets.bottom, s(10)), columnGap: s(8) }]}>
-            <View style={[styles.inputBox, { minHeight: s(84), borderRadius: s(42), paddingHorizontal: s(16) }]}>
-              <TouchableOpacity onPress={() => setEmojiOpen(value => !value)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} accessibilityRole="button" accessibilityLabel="Emoji">
-                <Text allowFontScaling={false} style={{ fontSize: fs(36) }}>
-                  {emojiOpen ? '⌨️' : '😊'}
+          <View
+            style={[
+              styles.inputBar,
+              {
+                paddingHorizontal: s(12),
+                paddingTop: s(8),
+                paddingBottom: emojiOpen ? s(8) : keyboardOpen ? s(10) : Math.max(insets.bottom, s(10)),
+                columnGap: s(8),
+              },
+            ]}
+          >
+            {recording ? (
+              <View style={[styles.inputBox, { minHeight: s(92), borderRadius: s(46), paddingHorizontal: s(18) }]}>
+                <TouchableOpacity
+                  onPress={() => finishVoice(false)}
+                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('Delete')}
+                  style={[styles.inputIcon, { height: s(92) }]}
+                >
+                  <Svg width={s(44)} height={s(44)} viewBox="0 0 24 24" fill="none">
+                    <Path
+                      d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13M10 11v5.5M14 11v5.5"
+                      stroke="#D0342C"
+                      strokeWidth={1.9}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </Svg>
+                </TouchableOpacity>
+                <View
+                  style={[
+                    styles.recDot,
+                    { width: s(22), height: s(22), borderRadius: s(11), marginLeft: s(22), opacity: Math.round(recSeconds * 2) % 2 ? 0.35 : 1 },
+                  ]}
+                />
+                <Text allowFontScaling={false} style={[styles.recTime, { fontSize: fs(30), marginLeft: s(14) }]}>
+                  {clock(recSeconds)}
                 </Text>
+                <View style={[styles.flex, styles.recBars, { marginLeft: s(20), height: s(50), columnGap: s(5) }]}>
+                  {[0.5, 0.8, 1, 0.7, 0.9, 0.6, 1, 0.75, 0.55, 0.85].map((weight, index) => (
+                    <View
+                      key={index}
+                      style={[
+                        styles.recBar,
+                        { width: s(6), borderRadius: s(3), height: s(8) + s(42) * Math.min(1, recLevel * 1.6) * weight },
+                      ]}
+                    />
+                  ))}
+                </View>
+              </View>
+            ) : (
+            <View style={[styles.inputBox, { minHeight: s(92), borderRadius: s(46), paddingHorizontal: s(18) }]}>
+              <TouchableOpacity
+                onPress={() => {
+                  if (!emojiOpen) {
+                    Keyboard.dismiss();
+                  }
+                  setEmojiOpen(value => !value);
+                }}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                accessibilityRole="button"
+                accessibilityLabel="Emoji"
+                style={[styles.inputIcon, { height: s(92) }]}
+              >
+                {emojiOpen ? <KeyboardIcon size={s(46)} color={iconColor} /> : <SmileyIcon size={s(46)} color={iconColor} />}
               </TouchableOpacity>
               <TextInput
                 allowFontScaling={false}
                 value={text}
                 onChangeText={onType}
+                onFocus={() => setEmojiOpen(false)}
                 placeholder={t('Type a message...')}
                 placeholderTextColor="#8A97AD"
                 multiline
-                style={[styles.input, { fontSize: fs(26), marginHorizontal: s(12), maxHeight: s(170), paddingVertical: s(8) }]}
+                style={[styles.input, { fontSize: fs(30), marginHorizontal: s(12), maxHeight: s(200), paddingVertical: s(14) }]}
               />
-              <TouchableOpacity onPress={() => setAttachOpen(true)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} accessibilityRole="button" accessibilityLabel={t('Attach')}>
-                <Svg width={s(38)} height={s(38)} viewBox="0 0 24 24" fill="none">
+              <TouchableOpacity
+                onPress={() => setAttachOpen(true)}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                accessibilityRole="button"
+                accessibilityLabel={t('Attach')}
+                style={[styles.inputIcon, { height: s(92) }]}
+              >
+                <Svg width={s(44)} height={s(44)} viewBox="0 0 24 24" fill="none">
                   <Path
                     d="M21 11l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8L13.2 3.2a3.7 3.7 0 0 1 5.2 5.2L9.8 17a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9"
-                    stroke={BODY}
+                    stroke={iconColor}
                     strokeWidth={1.9}
                     strokeLinecap="round"
                     strokeLinejoin="round"
@@ -610,30 +1122,154 @@ export const ConversationScreen: React.FC = () => {
                   hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                   accessibilityRole="button"
                   accessibilityLabel={t('Camera')}
-                  style={{ marginLeft: s(12) }}
+                  style={[styles.inputIcon, { height: s(92), marginLeft: s(20) }]}
                 >
-                  <CameraIcon size={s(38)} color={BODY} />
+                  <CameraIcon size={s(44)} color={iconColor} />
                 </TouchableOpacity>
               ) : null}
             </View>
-            <TouchableOpacity
-              activeOpacity={0.85}
-              onPress={send}
-              disabled={!hasText}
-              accessibilityRole="button"
-              accessibilityState={{ disabled: !hasText }}
-              accessibilityLabel={t('Send')}
-              style={[styles.sendButton, { width: s(84), height: s(84), borderRadius: s(42), opacity: hasText ? 1 : 0.45 }]}
-            >
-              <Svg width={s(38)} height={s(38)} viewBox="0 0 24 24" fill="none">
-                <Path d="M3 11.5L21 3l-8.5 18-2.2-7.3z" stroke="#FFFFFF" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" />
-              </Svg>
-            </TouchableOpacity>
+            )}
+            {!hasText && !recording && voiceSupported ? (
+              <TouchableOpacity
+                activeOpacity={0.85}
+                onPress={startVoice}
+                accessibilityRole="button"
+                accessibilityLabel={t('Record voice message')}
+                style={[styles.sendButton, { width: s(92), height: s(92), borderRadius: s(46) }]}
+              >
+                <MicGlyph size={s(44)} color="#FFFFFF" />
+              </TouchableOpacity>
+            ) : (
+              <TouchableOpacity
+                activeOpacity={0.85}
+                onPress={recording ? () => finishVoice(true) : send}
+                disabled={!hasText && !recording}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: !hasText && !recording }}
+                accessibilityLabel={t('Send')}
+                style={[styles.sendButton, { width: s(92), height: s(92), borderRadius: s(46) }]}
+              >
+                <Svg width={s(42)} height={s(42)} viewBox="0 0 24 24">
+                  <Path d="M3.4 20.4l17.45-7.48a1 1 0 0 0 0-1.84L3.4 3.6a.99.99 0 0 0-1.39.91L2 9.12c0 .5.37.93.87.99L17 12 2.87 13.88c-.5.07-.87.5-.87 1l.01 4.61c0 .71.73 1.2 1.39.91z" fill="#FFFFFF" />
+                </Svg>
+              </TouchableOpacity>
+            )}
           </View>
         )}
+
+        {/* Emoji tray sits under the input bar, in place of the keyboard */}
+        {emojiOpen && !peer.readOnly ? (
+          <View style={[styles.emojiTray, { paddingHorizontal: s(14), paddingTop: s(8), paddingBottom: Math.max(insets.bottom, s(12)) }]}>
+            {EMOJIS.map(emoji => (
+              <TouchableOpacity
+                key={emoji}
+                onPress={() => setText(value => value + emoji)}
+                style={[styles.emojiButton, { width: '16.66%', paddingVertical: s(12) }]}
+                accessibilityRole="button"
+              >
+                <Text allowFontScaling={false} style={{ fontSize: fs(40) }}>
+                  {emoji}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        ) : null}
       </KeyboardAvoidingView>
 
+      {/* PDF viewer: the pages inside the app; "Open with" hands the file to another app */}
+      <Modal visible={!!pdfView} animationType="slide" statusBarTranslucent onRequestClose={() => setPdfView(null)}>
+        <View style={styles.pdfViewer}>
+          <StatusBar barStyle="light-content" />
+          <View style={[styles.pdfBar, { paddingTop: insets.top + s(10), paddingHorizontal: s(16), paddingBottom: s(14) }]}>
+            <TouchableOpacity
+              onPress={() => setPdfView(null)}
+              hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+              accessibilityRole="button"
+              accessibilityLabel={t('Close')}
+            >
+              <ChevronLeftIcon size={s(42)} color="#FFFFFF" />
+            </TouchableOpacity>
+            <View style={[styles.flex, { marginLeft: s(16) }]}>
+              <Text allowFontScaling={false} numberOfLines={1} style={[styles.viewerTitle, { fontSize: fs(27) }]}>
+                {pdfView?.name}
+              </Text>
+              <Text allowFontScaling={false} numberOfLines={1} style={[styles.viewerSub, { fontSize: fs(21) }]}>
+                {`${pdfView?.pages.length ?? 0} ${t('pages')}`}
+              </Text>
+            </View>
+            <TouchableOpacity
+              onPress={() =>
+                pdfView &&
+                openFileWith(pdfView.url, pdfView.name, pdfView.type).catch(() => Alert.alert(t('No app found to open this file.')))
+              }
+              hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+              accessibilityRole="button"
+              style={[styles.pdfOpenWith, { paddingHorizontal: s(16), paddingVertical: s(8), borderRadius: s(20) }]}
+            >
+              <Text allowFontScaling={false} style={[styles.viewerTitle, { fontSize: fs(22) }]}>
+                {t('Open with')}
+              </Text>
+            </TouchableOpacity>
+          </View>
+          <ScrollView contentContainerStyle={{ padding: s(12), paddingBottom: insets.bottom + s(24) }} maximumZoomScale={4}>
+            {pdfView?.pages.map(page => {
+              const w = windowWidth - s(24);
+              return (
+                <Image
+                  key={page.uri}
+                  source={{ uri: page.uri }}
+                  style={[styles.pdfPage, { width: w, height: (w * page.height) / page.width, marginBottom: s(12) }]}
+                  resizeMode="contain"
+                />
+              );
+            })}
+          </ScrollView>
+        </View>
+      </Modal>
+
+      {/* Photo viewer: full screen inside the app, like WhatsApp */}
+      <Modal visible={!!viewing} transparent animationType="fade" statusBarTranslucent onRequestClose={() => setViewing(null)}>
+        <View style={styles.viewer}>
+          <StatusBar barStyle="light-content" />
+          {viewing?.file && isVideoFile(viewing.file) ? (
+            <ChatVideo url={viewing.file.url} style={styles.viewerImage} resizeMode="contain" controls paused={false} />
+          ) : viewing?.file ? (
+            <ChatImage url={viewing.file.url} style={styles.viewerImage} resizeMode="contain" accessibilityLabel={viewing.file.name} />
+          ) : null}
+          <View style={[styles.viewerBar, { paddingTop: insets.top + s(10), paddingHorizontal: s(16), paddingBottom: s(14) }]}>
+            <TouchableOpacity
+              onPress={() => setViewing(null)}
+              hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+              accessibilityRole="button"
+              accessibilityLabel={t('Close')}
+            >
+              <ChevronLeftIcon size={s(42)} color="#FFFFFF" />
+            </TouchableOpacity>
+            <View style={[styles.flex, { marginLeft: s(16) }]}>
+              <Text allowFontScaling={false} numberOfLines={1} style={[styles.viewerTitle, { fontSize: fs(29) }]}>
+                {viewing?.senderId === me ? t('You') : peer.name}
+              </Text>
+              {viewing ? (
+                <Text allowFontScaling={false} numberOfLines={1} style={[styles.viewerSub, { fontSize: fs(22) }]}>
+                  {`${dayLabel(viewing.at, t('Today'), t('Yesterday'))}, ${timeOf(viewing.at)}`}
+                </Text>
+              ) : null}
+            </View>
+          </View>
+        </View>
+      </Modal>
+
       {/* Attachment sheet */}
+      {/* Profile photo, big, like WhatsApp */}
+      <Modal visible={photoOpen && showPhoto} transparent animationType="fade" onRequestClose={() => setPhotoOpen(false)}>
+        <TouchableOpacity activeOpacity={1} onPress={() => setPhotoOpen(false)} style={styles.photoViewer}>
+          <Text allowFontScaling={false} numberOfLines={1} style={[styles.photoName, { top: insets.top + s(30), left: s(36), right: s(36), fontSize: fs(32) }]}>
+            {peer.name}
+          </Text>
+          <ChatImage url={peer.photo} style={{ width: screenWidth, height: screenWidth }} resizeMode="cover" />
+        </TouchableOpacity>
+      </Modal>
+
       <Modal visible={attachOpen} transparent animationType="slide" onRequestClose={() => setAttachOpen(false)}>
         <View style={styles.modalRoot}>
           <TouchableOpacity style={styles.backdrop} activeOpacity={1} onPress={() => setAttachOpen(false)} />
@@ -730,11 +1366,15 @@ const styles = StyleSheet.create({
     elevation: 3,
   },
   headerInner: { width: '100%', maxWidth: MAX_COLUMN_WIDTH, alignSelf: 'center', flexDirection: 'row', alignItems: 'center' },
+  backButton: { flexDirection: 'row', alignItems: 'center' },
   title: { fontFamily: typography.fonts.bold, color: NAVY },
-  subtitle: { fontFamily: typography.fonts.regular, color: BODY, marginTop: 1 },
-  avatar: { alignItems: 'center', justifyContent: 'center' },
+  subtitle: { fontFamily: typography.fonts.regular, color: BODY },
+  avatar: { alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  photoViewer: { flex: 1, backgroundColor: 'rgba(0,0,0,0.92)', alignItems: 'center', justifyContent: 'center' },
+  photoName: { color: '#FFFFFF', fontFamily: typography.fonts.semibold, position: 'absolute' },
   initials: { fontFamily: typography.fonts.bold },
-  empty: { fontFamily: typography.fonts.medium, color: BODY, textAlign: 'center' },
+  emptyChip: { backgroundColor: '#D9E3F2' },
+  empty: { fontFamily: typography.fonts.regular, color: BODY, textAlign: 'center' },
   dayWrap: { alignItems: 'center' },
   dayChip: { backgroundColor: '#D9E3F2' },
   dayText: { fontFamily: typography.fonts.medium, color: NAVY },
@@ -743,38 +1383,57 @@ const styles = StyleSheet.create({
   lineTheirs: { justifyContent: 'flex-start' },
   bubble: {
     shadowColor: '#0B2A5B',
-    shadowOpacity: 0.05,
-    shadowRadius: 2,
+    shadowOpacity: 0.08,
+    shadowRadius: 1,
     shadowOffset: { width: 0, height: 1 },
     elevation: 1,
   },
-  bubbleMine: { backgroundColor: MINE },
-  bubbleTheirs: { backgroundColor: '#FFFFFF' },
+  tail: { position: 'absolute', top: 0 },
   bubbleText: { fontFamily: typography.fonts.regular, color: NAVY },
-  removed: { fontStyle: 'italic', color: '#8A97AD' },
-  meta: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-end', marginTop: 2 },
-  time: { fontFamily: typography.fonts.regular, color: BODY },
+  textWrap: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-end', justifyContent: 'flex-end' },
+  textPart: { flexShrink: 1 },
+  removed: { fontStyle: 'italic', color: META },
+  metaRow: { flexDirection: 'row', alignItems: 'center' },
+  metaCorner: { position: 'absolute' },
+  metaOnMedia: { backgroundColor: 'rgba(0,0,0,0.3)' },
+  metaBelow: { alignSelf: 'flex-end' },
+  time: { fontFamily: typography.fonts.regular, color: META },
+  timeOnMedia: { color: '#FFFFFF' },
+  subText: { fontFamily: typography.fonts.regular, color: META },
+  linkText: { fontFamily: typography.fonts.medium, color: BLUE },
   mapBox: { overflow: 'hidden' },
-  locationTitleRow: { flexDirection: 'row', alignItems: 'center' },
-  locationTitle: { fontFamily: typography.fonts.bold, color: NAVY, flexShrink: 1 },
-  mapButton: { alignSelf: 'flex-start', backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#C5D9F3' },
-  mapButtonText: { fontFamily: typography.fonts.medium, color: BLUE },
-  fileCard: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#F2F6FC', borderWidth: 1, borderColor: '#E1E8F4' },
+  locationTitle: { fontFamily: typography.fonts.semibold, color: NAVY },
+  fileCard: { flexDirection: 'row', alignItems: 'center' },
+  fileCardMine: { backgroundColor: 'rgba(0,0,0,0.05)' },
+  fileCardTheirs: { backgroundColor: '#F2F6FC' },
   fileIcon: { alignItems: 'center', justifyContent: 'center', backgroundColor: '#E53935' },
   fileIconText: { fontFamily: typography.fonts.bold, color: '#FFFFFF' },
-  fileName: { fontFamily: typography.fonts.semibold, color: NAVY },
+  fileName: { flex: 1, fontFamily: typography.fonts.medium, color: NAVY, marginRight: 8 },
   emojiTray: { flexDirection: 'row', flexWrap: 'wrap', backgroundColor: '#FFFFFF', borderTopWidth: 1, borderTopColor: '#E1E8F4' },
-  emojiButton: { padding: 8 },
-  inputBar: { flexDirection: 'row', alignItems: 'flex-end', backgroundColor: CHAT_BG },
+  emojiButton: { alignItems: 'center' },
+  inputBar: { flexDirection: 'row', alignItems: 'flex-end' },
   inputBox: {
     flex: 1,
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-end',
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: '#D6E1F5',
   },
-  input: { flex: 1, padding: 0, fontFamily: typography.fonts.regular, color: NAVY },
+  inputIcon: { justifyContent: 'center' },
+  recDot: { backgroundColor: '#E53935', alignSelf: 'center' },
+  recTime: { color: '#1F2A3D', fontFamily: typography.fonts.semibold, fontVariant: ['tabular-nums'], alignSelf: 'center' },
+  recBars: { flexDirection: 'row', alignItems: 'center', alignSelf: 'center' },
+  recBar: { backgroundColor: '#1E56A0' },
+  voiceRow: { flexDirection: 'row', alignItems: 'center' },
+  voicePlay: { alignItems: 'center', justifyContent: 'center' },
+  voiceTrack: { backgroundColor: '#C9D3E3', justifyContent: 'center' },
+  voiceFill: { position: 'absolute', left: 0, top: 0, bottom: 0 },
+  voiceKnob: { position: 'absolute' },
+  voiceMeta: { flexDirection: 'row', alignItems: 'center' },
+  voiceTime: { color: '#5B6B82' },
+  hiddenPlayer: { width: 0, height: 0 },
+  input: { flex: 1, padding: 0, fontFamily: typography.fonts.regular, color: NAVY, textAlignVertical: 'center' },
   sendButton: { alignItems: 'center', justifyContent: 'center', backgroundColor: NAVY },
   readOnly: { alignItems: 'center', backgroundColor: '#FFFFFF', borderTopWidth: 1, borderTopColor: '#E1E8F4' },
   readOnlyText: { fontFamily: typography.fonts.medium, color: BODY },
@@ -789,4 +1448,17 @@ const styles = StyleSheet.create({
   attachLabel: { fontFamily: typography.fonts.medium, color: NAVY },
   replyDivider: { borderTopWidth: 1, borderTopColor: '#E8EEF8' },
   replyText: { fontFamily: typography.fonts.regular, color: NAVY },
+  viewer: { flex: 1, backgroundColor: '#000000', justifyContent: 'center' },
+  videoBox: { backgroundColor: '#1F2C3A', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  playCircle: { position: 'absolute', alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.45)' },
+  uploadingOverlay: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.25)' },
+  videoSize: { position: 'absolute', fontFamily: typography.fonts.medium, color: '#FFFFFF' },
+  viewerImage: { width: '100%', height: '100%' },
+  pdfViewer: { flex: 1, backgroundColor: '#525659' },
+  pdfBar: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#1F2C3A' },
+  pdfOpenWith: { backgroundColor: 'rgba(255,255,255,0.16)' },
+  pdfPage: { backgroundColor: '#FFFFFF' },
+  viewerBar: { position: 'absolute', top: 0, left: 0, right: 0, flexDirection: 'row', alignItems: 'center', backgroundColor: 'rgba(0,0,0,0.45)' },
+  viewerTitle: { fontFamily: typography.fonts.semibold, color: '#FFFFFF' },
+  viewerSub: { fontFamily: typography.fonts.regular, color: 'rgba(255,255,255,0.8)' },
 });

@@ -15,6 +15,8 @@ import com.facebook.react.ReactApplication
 import com.facebook.react.ReactHost
 import com.facebook.react.ReactNativeApplicationEntryPoint.loadReactNative
 import com.facebook.react.defaults.DefaultReactHost.getDefaultReactHost
+import com.facebook.react.modules.network.OkHttpClientProvider
+import java.util.concurrent.TimeUnit
 
 class MainApplication : Application(), ReactApplication {
 
@@ -30,6 +32,14 @@ class MainApplication : Application(), ReactApplication {
 
   override fun onCreate() {
     super.onCreate()
+    // React Native's network client waits forever to connect. When one server address of a host
+    // (Cloudinary, the API) does not answer on the phone's network, uploads, photos and file
+    // downloads then hang; with a time limit per address OkHttp moves on to the next one.
+    OkHttpClientProvider.setOkHttpClientFactory {
+      OkHttpClientProvider.createClientBuilder(this)
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .build()
+    }
     loadReactNative(this)
     createNotificationChannel()
     MokshaAlert.createChannels(this)

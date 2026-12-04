@@ -30,6 +30,8 @@ export interface MessageThread {
   tint: string;
   /** Colour of the initials / icon on it. */
   tintColor: string;
+  /** Profile photo, when the person has one. */
+  photo?: string;
 }
 
 export const TAG_COLORS: Record<MessageTag, { bg: string; color: string }> = {
