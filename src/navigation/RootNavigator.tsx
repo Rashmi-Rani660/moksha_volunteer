@@ -22,6 +22,26 @@ function alertStartState(alertData?: string): InitialState | null {
   }
 }
 
+/**
+ * The screens to open on when a push notification's tap started the app: a chat opens that chat, an
+ * announcement opens in full on Notifications, a task update its task; Home is behind each.
+ */
+function pushStartState(data: Record<string, string>): InitialState {
+  if (data.type === 'team_chat' && data.conversationId) {
+    return { index: 1, routes: [{ name: 'Home' }, { name: 'Conversation', params: { conversationId: String(data.conversationId) } }] };
+  }
+  if (data.type === 'announcement') {
+    return { index: 1, routes: [{ name: 'Home' }, { name: 'Notifications', params: { openId: data.id ? String(data.id) : undefined } }] };
+  }
+  if (data.taskId) {
+    return { index: 1, routes: [{ name: 'Home' }, { name: 'TaskDetails', params: { taskId: String(data.taskId) } }] };
+  }
+  return { index: 1, routes: [{ name: 'Home' }, { name: 'Notifications' }] };
+}
+
+/** How long to wait for Firebase to say whether a notification started the app */
+const LAUNCH_CHECK_MS = 1500;
+
 type Props = {
   /** JSON of the alert the app was opened from (MainActivity launch option), if any. */
   alertData?: string;
@@ -37,22 +57,38 @@ export const RootNavigator: React.FC<Props> = ({ alertData }) => {
   // The saved login is restored first so the task can load; signed out -> the usual splash flow.
   const [alertStart] = useState(() => alertStartState(alertData));
   const [initialState, setInitialState] = useState<InitialState | undefined>();
-  const [ready, setReady] = useState(!alertStart);
+  const [ready, setReady] = useState(false);
 
+  // Opened by tapping a notification (an alert's "View Details", a chat, an announcement or a task
+  // update): straight to its screen, no video or splash. Otherwise, and when signed out, the usual flow.
   useEffect(() => {
-    if (!alertStart) {
-      return;
-    }
-    authService
-      .restoreSession()
-      .then(signedIn => {
-        if (signedIn) {
-          pushNotificationService.setAppReady(true);
-          setInitialState(alertStart);
+    let done = false;
+    const launch = alertStart
+      ? Promise.resolve(alertStart)
+      : Promise.race([
+          pushNotificationService.launchNotification().then(data => (data ? pushStartState(data) : null)),
+          new Promise<null>(resolve => setTimeout(() => resolve(null), LAUNCH_CHECK_MS)),
+        ]);
+    launch
+      .then(async start => {
+        if (!start || !(await authService.restoreSession())) {
+          return;
+        }
+        pushNotificationService.setAppReady(true);
+        pushNotificationService.markLaunchHandled();
+        if (!done) {
+          setInitialState(start);
         }
       })
       .catch(() => {})
-      .finally(() => setReady(true));
+      .finally(() => {
+        if (!done) {
+          setReady(true);
+        }
+      });
+    return () => {
+      done = true;
+    };
   }, [alertStart]);
 
   const updateRoute = () => setRouteName(navigationRef.getCurrentRoute()?.name);

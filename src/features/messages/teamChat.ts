@@ -4,6 +4,7 @@ import { io, type Socket } from 'socket.io-client';
 import { apiClient } from '../../services/api/apiClient';
 import { API_BASE_URL } from '../../services/api/endpoints';
 import { alertSound } from '../../services/notifications/alertSound';
+import { fetchUnreadCount } from '../notifications/services/notificationApiService';
 
 /**
  * Team chat and shared documents between staff and volunteers (backend /team-chat). Lists come
@@ -251,6 +252,8 @@ export const markRead = async (conversationId: string): Promise<void> => {
   // Read here: the chat's notification leaves the tray, like WhatsApp.
   alertSound.cancelNotification(`chat:${conversationId}`);
   await apiClient.post(`${BASE}/conversations/${conversationId}/read`).catch(() => {});
+  // The chat's card on Notifications is read now too: the bell's red dot follows
+  fetchUnreadCount().catch(() => {});
 };
 
 export const sendTyping = (conversationId: string) => {

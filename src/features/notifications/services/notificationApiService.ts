@@ -20,7 +20,9 @@ export type ApiNotificationType =
   | 'assigned'
   | 'deadline'
   | 'comment'
-  | 'completed';
+  | 'completed'
+  | 'chat'
+  | 'announcement';
 
 export interface ApiNotificationItem {
   id: string;
@@ -37,6 +39,8 @@ export interface ApiNotificationItem {
   unread: boolean;
   /** Readable id (TSK-1234) of the task the notification is about, when there is one. */
   taskRef?: string;
+  /** Sender of a chat card, priority / file of an announcement */
+  metadata?: Record<string, any>;
 }
 
 export interface ApiNotificationCounts {

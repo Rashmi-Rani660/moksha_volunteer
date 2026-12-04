@@ -9,7 +9,8 @@ export type RootStackParamList = {
   OtpVerify: { mobileNumber?: string } | undefined;
   Home: undefined;
   Tasks: { caseId?: string } | undefined;
-  Notifications: undefined;
+  /** openId: a notification to open at once (a tapped announcement push) */
+  Notifications: { openId?: string } | undefined;
   Schedule: undefined;
   Profile: undefined;
   HelpSupport: undefined;

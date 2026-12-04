@@ -1384,4 +1384,16 @@ export const HI: Record<string, string> = {
   'last seen yesterday at': 'कल आखिरी बार देखा',
   'last seen': 'आखिरी बार देखा',
   'at': 'समय',
+  // ---- notifications: chat messages and announcements
+  'Sent by': 'भेजने वाले',
+  'Chat Message': 'चैट संदेश',
+  'Task Update': 'कार्य अपडेट',
+  Comment: 'टिप्पणी',
+  Important: 'महत्वपूर्ण',
+  'Open attachment': 'अटैचमेंट खोलें',
+  'Urgent announcement': 'अति आवश्यक घोषणा',
+  'Important announcement': 'महत्वपूर्ण घोषणा',
+  'From Admin · Tap to read': 'एडमिन की ओर से · पढ़ने के लिए टैप करें',
+  Read: 'पढ़ें',
+  more: 'और',
 };

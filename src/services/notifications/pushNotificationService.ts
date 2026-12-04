@@ -45,6 +45,12 @@ class PushNotificationService {
   private pendingNotificationsOpen = false;
   /** A team chat notification was tapped before the app was ready; the splash opens that chat. */
   private pendingChatId: string | null = null;
+  /** An announcement push tapped while the app was starting: its notification id. */
+  private pendingNotificationId: string | null = null;
+  /** The notification the app was started from (asked once, shared by RootNavigator and init) */
+  private launchMessage: Promise<Record<string, string> | null> | null = null;
+  /** RootNavigator already opened the launch notification's screen (no splash): init leaves it alone */
+  private launchHandled = false;
   /** "View Details" on the native alert while the app was starting; opened by the splash. */
   private pendingAlertData: Record<string, string> | null = null;
 
@@ -153,7 +159,11 @@ class PushNotificationService {
     }
 
     try {
-      if (data.taskId) {
+      if (data.type === 'team_chat' && data.conversationId) {
+        navigationRef.navigate('Conversation', { conversationId: String(data.conversationId) });
+      } else if (data.type === 'announcement') {
+        navigationRef.navigate('Notifications', { openId: data.id ? String(data.id) : undefined });
+      } else if (data.taskId) {
         navigationRef.navigate('TaskDetails', { taskId: String(data.taskId) });
       } else if (data.caseId) {
         navigationRef.navigate('Tasks', { caseId: String(data.caseId) });
@@ -164,6 +174,24 @@ class PushNotificationService {
       console.warn('[PushNotification] Navigation error on action:', e);
       navigationRef.navigate('Notifications');
     }
+  }
+
+  /** The data of the notification whose tap started the app, or null. Asked from Firebase only once. */
+  launchNotification(): Promise<Record<string, string> | null> {
+    if (!this.launchMessage) {
+      this.launchMessage = getInitialNotification(this.getMessagingInstance())
+        .then((remoteMessage: RemoteMessage | null) => (remoteMessage?.data as Record<string, string> | undefined) ?? null)
+        .catch(err => {
+          console.warn('[PushNotification] Error checking initial notification:', err);
+          return null;
+        });
+    }
+    return this.launchMessage;
+  }
+
+  /** RootNavigator opened the launch notification's screen itself. */
+  markLaunchHandled(): void {
+    this.launchHandled = true;
   }
 
   /** Called by the splash once it has taken a signed-in user to Home (and by logout with false). */
@@ -201,11 +229,22 @@ class PushNotificationService {
       }
       return;
     }
+    // An announcement opens in full on the Notifications screen
+    const openId = data?.type === 'announcement' && data.id ? String(data.id) : undefined;
     if (this.appReady && navigationRef.isReady()) {
-      navigationRef.navigate('Notifications');
+      // Straight to what it is about: the announcement, the task, else the Notifications screen
+      this.handleNotificationAction(data);
       return;
     }
     this.pendingNotificationsOpen = true;
+    this.pendingNotificationId = openId ?? null;
+  }
+
+  /** The notification (an announcement) to open while the app was starting. Reading it clears it. */
+  consumePendingNotificationId(): string | null {
+    const id = this.pendingNotificationId;
+    this.pendingNotificationId = null;
+    return id;
   }
 
   /** Opens what the person chose "View Details" on in the native alert popup, if anything. */
@@ -294,6 +333,8 @@ class PushNotificationService {
       // Team chat: the chat itself updates live; only a small banner, never the task alert popup.
       if ((remoteMessage.data as Record<string, string> | undefined)?.type === 'team_chat') {
         const chat = remoteMessage.data as Record<string, string>;
+        // The chat's card on Notifications is new / updated: the bell's red dot follows
+        fetchUnreadCount().catch(() => {});
         chatToastBus.emit({
           conversationId: chat.conversationId,
           title: remoteMessage.notification?.title || chat.title || '',
@@ -305,6 +346,13 @@ class PushNotificationService {
       // Update badge / unread counts
       setLocalUnreadCount(getCachedUnreadCount() + 1);
       fetchUnreadCount().catch(() => {});
+
+      // An announcement: only an urgent one rings like a task alert; the others wait on Notifications
+      // (an important one also shows as the strip on Home).
+      const announcement = remoteMessage.data as Record<string, string> | undefined;
+      if (announcement?.type === 'announcement' && announcement.priority !== 'urgent') {
+        return;
+      }
 
       // The phone was locked with the app open: the native full-screen alert shows it instead.
       if (Platform.OS === 'android' && AppState.currentState !== 'active') {
@@ -337,17 +385,12 @@ class PushNotificationService {
     // 6. Let the alert pop up over other apps and the lock screen
     this.askAlertPermissions().catch(() => {});
 
-    // 7. Notification opened from quit/killed state
-    getInitialNotification(messaging)
-      .then((remoteMessage: RemoteMessage | null) => {
-        if (remoteMessage) {
-          console.log('[PushNotification] Notification opened from quit state:', remoteMessage);
-          this.openNotificationsFromTap(remoteMessage.data);
-        }
-      })
-      .catch((err) => {
-        console.warn('[PushNotification] Error checking initial notification:', err);
-      });
+    // 7. Notification opened from quit/killed state (unless RootNavigator already opened its screen)
+    this.launchNotification().then(data => {
+      if (data && !this.launchHandled) {
+        this.openNotificationsFromTap(data);
+      }
+    });
   }
 
   /**

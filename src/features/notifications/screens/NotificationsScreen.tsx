@@ -1,15 +1,16 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, RefreshControl, ScrollView, StatusBar, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, Linking, Modal, RefreshControl, ScrollView, StatusBar, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useRoute } from '@react-navigation/native';
 import { ScenicBackground } from '../../../components/brand';
 import { GoldenDivider } from '../../../components/layout/GoldenDivider';
 import { TabBrandLockup } from '../../../components/layout/TabBrandLockup';
 import { GreetingBlock } from '../../../components/layout/GreetingBlock';
 import { ScreenHeaderBar } from '../../../components/layout/ScreenHeaderBar';
 import { BottomTabBar, useTabBarHeight } from '../../../components/navigation/BottomTabBar';
-import { NavigationProp } from '../../../navigation/types';
+import { NavigationProp, ScreenRouteProp } from '../../../navigation/types';
+import { UserPhoto } from '../../profile/UserPhoto';
 import { useDesignScale } from '../../../theme/responsive';
 import { useT } from '../../../i18n';
 import { typography } from '../../../theme/typography';
@@ -23,10 +24,12 @@ import {
   TaskKindIcon,
 } from '../../tasks/components/TaskIcons';
 import {
-  NOTIFICATION_THEME,
+  KIND_LABEL,
   NotificationCategory,
   NotificationItem,
+  NotificationMeta,
   NotificationType,
+  themeOf,
 } from '../data';
 import {
   fetchMyNotifications,
@@ -93,6 +96,13 @@ const FilterTabIcon: React.FC<{ filter: FilterKey; size: number; color: string }
   }
 };
 
+const MegaphoneIcon: React.FC<{ size: number; color: string }> = ({ size, color }) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Path d="M3 10v4a1 1 0 0 0 1 1h3l6 4V5L7 9H4a1 1 0 0 0-1 1z" fill={color} />
+    <Path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12" stroke={color} strokeWidth={2} strokeLinecap="round" />
+  </Svg>
+);
+
 const TypeIcon: React.FC<{ type: NotificationType; size: number; color: string }> = ({
   type,
   size,
@@ -122,8 +132,32 @@ const TypeIcon: React.FC<{ type: NotificationType; size: number; color: string }
     case 'deadline':
       return <ClockIcon size={size} color={color} />;
     case 'comment':
+    case 'chat':
       return <MessageIcon size={size} color={color} />;
+    case 'announcement':
+      return <MegaphoneIcon size={size} color={color} />;
+    default:
+      return <BellIcon size={size} color={color} />;
   }
+};
+
+/** Who it is from, shown on every card: the chat's sender, the admin for an announcement or a task update. */
+const fromLine = (item: NotificationItem): string => {
+  const meta = item.meta ?? {};
+  if (item.type === 'chat') {
+    const role = meta.senderRole === 'volunteer' ? 'Volunteer' : 'Staff';
+    return `${meta.senderName || item.title} · ${role}`;
+  }
+  if (item.type === 'announcement') {
+    return `Admin${meta.sentBy ? ` · ${meta.sentBy}` : ''}`;
+  }
+  return 'Admin · Task';
+};
+
+const PRIORITY_LABEL: Record<NonNullable<NotificationMeta['priority']>, string> = {
+  urgent: 'Urgent',
+  important: 'Important',
+  normal: 'Announcement',
 };
 
 const KIND_BY_TASK: Record<string, React.ComponentProps<typeof TaskKindIcon>['kind']> = {
@@ -149,6 +183,7 @@ function apiToNotification(api: ApiNotificationItem): NotificationItem {
     at: api.at,
     unread: api.unread,
     taskRef: api.taskRef,
+    meta: (api.metadata ?? undefined) as NotificationMeta | undefined,
   };
 }
 
@@ -156,6 +191,9 @@ const DEFAULT_COUNTS: ApiNotificationCounts = { all: 0, tasks: 0, messages: 0, s
 
 export const NotificationsScreen: React.FC = () => {
   const navigation = useNavigation<NavigationProp<'Notifications'>>();
+  const route = useRoute<ScreenRouteProp<'Notifications'>>();
+  /** A tapped announcement push: open that card once the list is here */
+  const openId = route.params?.openId;
   const { s, fst: fs, height } = useDesignScale();
   const { t } = useT();
   const insets = useSafeAreaInsets();
@@ -169,6 +207,9 @@ export const NotificationsScreen: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** The announcement shown in full */
+  const [opened, setOpened] = useState<NotificationItem | null>(null);
+  const reloadedFor = useRef<string | undefined>(undefined);
 
   const loadNotifications = useCallback(async (category?: string) => {
     try {
@@ -194,17 +235,52 @@ export const NotificationsScreen: React.FC = () => {
     loadNotifications(filter);
   };
 
-  const handlePress = async (item: NotificationItem) => {
-    // Mark as read on backend (fire and forget)
-    if (item.unread) {
-      setItems(prev => prev.map(n => n.id === item.id ? { ...n, unread: false } : n));
-      setCounts(prev => ({ ...prev, all: Math.max(0, prev.all) }));
-      try { await markNotificationRead(item.id); } catch { /* keep local */ }
+  const markRead = useCallback(async (item: NotificationItem) => {
+    if (!item.unread) {
+      return;
     }
-    if (item.taskRef) {
+    setItems(prev => prev.map(n => (n.id === item.id ? { ...n, unread: false } : n)));
+    try { await markNotificationRead(item.id); } catch { /* keep local */ }
+  }, []);
+
+  /** Each kind opens its own place: a chat its conversation, an announcement in full, a task its details. */
+  const handlePress = (item: NotificationItem) => {
+    if (item.type === 'chat' && item.meta?.conversationId) {
+      // Opening the chat marks this card read on the backend
+      setItems(prev => prev.map(n => (n.id === item.id ? { ...n, unread: false } : n)));
+      navigation.navigate('Conversation', { conversationId: item.meta.conversationId });
+      return;
+    }
+    markRead(item);
+    if (item.type === 'announcement') {
+      setOpened(item);
+    } else if (item.taskRef) {
       navigation.navigate('TaskDetails', { taskId: item.taskRef });
     } else {
       navigation.navigate('Tasks');
+    }
+  };
+
+  // An announcement push was tapped: open it as soon as it is in the list
+  useEffect(() => {
+    if (!openId) {
+      return;
+    }
+    const item = items.find(n => n.id === openId);
+    if (item) {
+      navigation.setParams({ openId: undefined });
+      markRead(item);
+      setOpened(item);
+    } else if (!loading && reloadedFor.current !== openId) {
+      // The screen was already open: fetch once more, the new announcement is not in the list yet
+      reloadedFor.current = openId;
+      loadNotifications(filter);
+    }
+  }, [openId, items, loading, filter, loadNotifications, markRead, navigation]);
+
+  const openFile = (url?: string) => {
+    if (url) {
+      Linking.openURL(url).catch(() => Alert.alert(t('Unable to open this file.')));
     }
   };
 
@@ -346,7 +422,10 @@ export const NotificationsScreen: React.FC = () => {
             </View>
           ) : (
             visible.map((item, index) => {
-              const theme = NOTIFICATION_THEME[item.type];
+              const theme = themeOf(item);
+              const isTask = !!(item.task || item.caseId);
+              const badge =
+                item.type === 'announcement' ? PRIORITY_LABEL[item.meta?.priority ?? 'normal'] : item.badge;
               return (
                 <TouchableOpacity
                   key={item.id}
@@ -374,10 +453,25 @@ export const NotificationsScreen: React.FC = () => {
                       { width: s(66), height: s(66), borderRadius: s(33), backgroundColor: theme.iconBackground },
                     ]}
                   >
-                    <TypeIcon type={item.type} size={s(36)} color={theme.color} />
+                    {item.type === 'chat' && item.meta?.senderAvatar ? (
+                      <UserPhoto url={item.meta.senderAvatar} size={s(62)} label={item.meta.senderName} />
+                    ) : (
+                      <TypeIcon type={item.type} size={s(36)} color={theme.color} />
+                    )}
                   </View>
 
                   <View style={[styles.cardMain, { marginLeft: s(10) }]}>
+                    {/* What it is and who it is from */}
+                    <View style={[styles.kindRow, { marginBottom: s(4) }]}>
+                      <View style={[styles.kindChip, { backgroundColor: theme.iconBackground, borderRadius: s(8), paddingHorizontal: s(8), paddingVertical: s(2) }]}>
+                        <Text allowFontScaling={false} numberOfLines={1} style={[styles.kindText, { fontSize: fs(16), color: theme.color }]}>
+                          {t(KIND_LABEL(item.type))}
+                        </Text>
+                      </View>
+                      <Text allowFontScaling={false} numberOfLines={1} style={[styles.fromText, { fontSize: fs(17), marginLeft: s(6) }]}>
+                        {t('Sent by')}: {fromLine(item)}
+                      </Text>
+                    </View>
                     <Text
                       allowFontScaling={false}
                       numberOfLines={2}
@@ -392,6 +486,12 @@ export const NotificationsScreen: React.FC = () => {
                     >
                       {t(item.message)}
                     </Text>
+                    {item.type === 'announcement' && item.meta?.fileName ? (
+                      <Text allowFontScaling={false} numberOfLines={1} style={[styles.attachText, { fontSize: fs(18), marginTop: s(6), color: theme.color }]}>
+                        📎 {item.meta.fileName}
+                      </Text>
+                    ) : null}
+                    {isTask ? (
                     <View style={[styles.taskRow, { marginTop: s(8) }]}>
                       <View
                         style={[
@@ -425,6 +525,7 @@ export const NotificationsScreen: React.FC = () => {
                         </Text>
                       </View>
                     </View>
+                    ) : null}
                   </View>
 
                   <View style={[styles.cardSide, { marginLeft: s(8) }]}>
@@ -445,7 +546,7 @@ export const NotificationsScreen: React.FC = () => {
                         numberOfLines={1}
                         style={[styles.pillText, { fontSize: fs(19), color: theme.color }]}
                       >
-                        {t(item.badge)}
+                        {t(badge)}
                       </Text>
                     </View>
                     <Text
@@ -468,6 +569,55 @@ export const NotificationsScreen: React.FC = () => {
           )}
         </ScrollView>
       </View>
+
+      {/* An announcement in full: the whole message, who sent it and its file */}
+      <Modal visible={!!opened} transparent animationType="fade" onRequestClose={() => setOpened(null)}>
+        <View style={styles.backdrop}>
+          {opened ? (
+            <View style={[styles.sheetCard, { borderRadius: s(22), padding: s(20), maxHeight: '80%', width: '90%' }]}>
+              <View style={styles.kindRow}>
+                <View style={[styles.iconCircle, { width: s(52), height: s(52), borderRadius: s(26), backgroundColor: themeOf(opened).iconBackground }]}>
+                  <MegaphoneIcon size={s(28)} color={themeOf(opened).color} />
+                </View>
+                <View style={{ flex: 1, marginLeft: s(12) }}>
+                  <Text allowFontScaling={false} style={[styles.kindText, { fontSize: fs(18), color: themeOf(opened).color }]}>
+                    {t(PRIORITY_LABEL[opened.meta?.priority ?? 'normal'])}
+                  </Text>
+                  <Text allowFontScaling={false} style={[styles.fromText, { fontSize: fs(17) }]}>
+                    {t('Sent by')}: {fromLine(opened)} · {formatDate(opened.at)} {formatTime(opened.at)}
+                  </Text>
+                </View>
+              </View>
+              <Text allowFontScaling={false} style={[styles.cardTitle, { fontSize: fs(27), lineHeight: fs(34), marginTop: s(14) }]}>
+                {opened.title}
+              </Text>
+              <ScrollView style={{ marginTop: s(8) }}>
+                <Text allowFontScaling={false} selectable style={[styles.cardMessage, { fontSize: fs(21), lineHeight: fs(30) }]}>
+                  {opened.message}
+                </Text>
+              </ScrollView>
+              {opened.meta?.fileUrl ? (
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  onPress={() => openFile(opened.meta?.fileUrl)}
+                  style={[styles.fileButton, { marginTop: s(14), borderRadius: s(12), paddingVertical: s(12), paddingHorizontal: s(14), borderColor: themeOf(opened).border }]}
+                >
+                  <Text allowFontScaling={false} numberOfLines={1} style={[styles.attachText, { fontSize: fs(19), color: themeOf(opened).color }]}>
+                    📎 {opened.meta.fileName || t('Open attachment')}
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
+              <TouchableOpacity
+                activeOpacity={0.85}
+                onPress={() => setOpened(null)}
+                style={[styles.retryButton, { marginTop: s(16), borderRadius: s(12), paddingVertical: s(12), alignItems: 'center' }]}
+              >
+                <Text allowFontScaling={false} style={[styles.retryText, { fontSize: fs(20) }]}>{t('Close')}</Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
+        </View>
+      </Modal>
 
       <BottomTabBar active="notifications" />
     </View>
@@ -505,4 +655,12 @@ const styles = StyleSheet.create({
   emptyText: { fontFamily: typography.fonts.regular, color: BODY, textAlign: 'center' },
   retryButton: { backgroundColor: BLUE },
   retryText: { fontFamily: typography.fonts.semibold, color: '#FFFFFF' },
+  kindRow: { flexDirection: 'row', alignItems: 'center' },
+  kindChip: { alignSelf: 'flex-start' },
+  kindText: { fontFamily: typography.fonts.bold },
+  fromText: { flex: 1, fontFamily: typography.fonts.medium, color: BODY },
+  attachText: { fontFamily: typography.fonts.semibold },
+  backdrop: { flex: 1, backgroundColor: 'rgba(8,40,85,0.45)', alignItems: 'center', justifyContent: 'center' },
+  sheetCard: { backgroundColor: '#FFFFFF' },
+  fileButton: { borderWidth: 1, backgroundColor: '#FFFFFF' },
 });

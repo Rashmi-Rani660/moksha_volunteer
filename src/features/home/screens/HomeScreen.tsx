@@ -12,6 +12,7 @@ import {
 import Svg, { Circle, Defs, Line, LinearGradient, Path, Polyline, Rect, Stop } from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import { AnnouncementBanner } from '../../notifications/components/AnnouncementBanner';
 import { NavigationProp } from '../../../navigation/types';
 import { BrandLockup, ScenicBackground } from '../../../components/brand';
 import { BottomTabBar, useTabBarHeight } from '../../../components/navigation/BottomTabBar';
@@ -347,6 +348,9 @@ export const HomeScreen: React.FC = () => {
             },
           ]}
         >
+          {/* Urgent / important announcements not read yet */}
+          <AnnouncementBanner />
+
           {/* 6 Quick Action cards (3 columns x 2 rows) */}
           <View style={styles.gridContainer}>
             {QUICK_ACTIONS.map(action => {
