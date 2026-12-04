@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { Image, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { MainScreenFrame } from '../../../components/layout/MainScreenFrame';
 import { useTabBarHeight } from '../../../components/navigation/BottomTabBar';
@@ -8,12 +8,12 @@ import { useDesignScale } from '../../../theme/responsive';
 import { useT } from '../../../i18n';
 import { typography } from '../../../theme/typography';
 import { GroupIcon, MessageIcon, SearchIcon } from '../../tasks/components/TaskIcons';
-import { PersonIcon } from '../../profile/ProfileIcons';
+import { UserPhoto } from '../../profile/UserPhoto';
 import { MegaphoneIcon } from '../../profile/SettingsIcons';
 import { getMyUserId } from '../../profile/staff';
 import { MessageThread } from '../data';
 import { toAbsoluteUrl } from '../../profile/staff';
-import { TeamPerson, cdnMirror, preferMirror, readableName, switchToMirror, refreshConversations, useTeamConversations } from '../teamChat';
+import { TeamPerson, readableName, refreshConversations, useTeamConversations } from '../teamChat';
 import { ContactPicker, ROLE_TINT } from '../components/ContactPicker';
 import { formatTime } from '../../tasks/data';
 
@@ -66,7 +66,6 @@ export const MessagesScreen: React.FC = () => {
     [conversations, me],
   );
   const [query, setQuery] = useState('');
-  const [brokenPhotos, setBrokenPhotos] = useState<Record<string, number>>({});
   const [pickerOpen, setPickerOpen] = useState(false);
 
   const unreadOf = (item: MessageThread) => item.unread;
@@ -91,25 +90,7 @@ export const MessagesScreen: React.FC = () => {
     <View style={[styles.avatar, { width: s(88), height: s(88), borderRadius: s(44), backgroundColor: item.tint }]}>
       {item.avatar === 'team' && <GroupIcon size={s(40)} color={item.tintColor} />}
       {item.avatar === 'announcement' && <MegaphoneIcon size={s(40)} color={item.tintColor} />}
-      {item.avatar === 'person' && (item.photo && (brokenPhotos[item.photo] ?? 0) < 2 ? (
-        <Image
-          source={{
-            uri: (brokenPhotos[item.photo] ?? 0) === 1 || preferMirror() ? cdnMirror(item.photo) : item.photo,
-          }}
-          style={{ width: s(88), height: s(88), borderRadius: s(44) }}
-          resizeMode="cover"
-          onError={() => {
-            const mirrored = (brokenPhotos[item.photo!] ?? 0) === 1 || preferMirror();
-            if (!mirrored && cdnMirror(item.photo!) !== item.photo) {
-              switchToMirror();
-            }
-            // First failure: try the mirror; second: show the icon.
-            setBrokenPhotos(value => ({ ...value, [item.photo!]: mirrored ? 2 : 1 }));
-          }}
-        />
-      ) : (
-        <PersonIcon size={s(48)} color={item.tintColor} />
-      ))}
+      {item.avatar === 'person' && <UserPhoto url={item.photo} size={s(88)} label={item.name} />}
     </View>
   );
 

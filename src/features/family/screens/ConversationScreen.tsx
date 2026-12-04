@@ -45,6 +45,7 @@ import {
   markRead,
   openConversationWith,
   refreshContacts,
+  refreshConversations,
   sendFile,
   sendLocation,
   sendText,
@@ -75,6 +76,7 @@ import {
   voiceSupported,
 } from '../../../services/voiceRecorder';
 import { toAbsoluteUrl } from '../../profile/staff';
+import { UserPhoto } from '../../profile/UserPhoto';
 
 const NAVY = '#082855';
 const BODY = '#3C4F6B';
@@ -434,6 +436,15 @@ export const ConversationScreen: React.FC = () => {
     }
   }, [contacts.length]);
 
+  // The other person's latest name and profile photo from the API each time a chat opens
+  // (they may have changed it since the list was loaded). Failures keep what is already shown.
+  useEffect(() => {
+    refreshConversations().catch(() => {});
+    if (params?.userId) {
+      refreshContacts().catch(() => {});
+    }
+  }, [params?.userId]);
+
   const peerPerson = useMemo(
     () =>
       conversations.find(item => item.id === conversationId)?.peer ??
@@ -468,9 +479,10 @@ export const ConversationScreen: React.FC = () => {
       photo: toAbsoluteUrl(peerPerson?.avatarUrl ?? ''),
     };
   }, [peerPerson, params?.userId, typing, presence, t]);
-  const [photoFailed, setPhotoFailed] = useState(false);
+  /** The photo link that would not load (also on the mirror): initials show instead. A new link is tried again. */
+  const [failedPhoto, setFailedPhoto] = useState('');
   const [photoOpen, setPhotoOpen] = useState(false);
-  const showPhoto = !!peer.photo && !photoFailed;
+  const showPhoto = !!peer.photo && failedPhoto !== peer.photo;
 
   const messages = useTeamMessages(conversationId);
 
@@ -728,23 +740,15 @@ export const ConversationScreen: React.FC = () => {
     { key: 'reply', label: 'Quick Reply', bg: '#FFF1D6', color: '#B26A00', icon: MessageIcon, onPress: afterClose(() => setRepliesOpen(true)) },
   ];
 
-  const renderAvatar = (size: number, fontSize: number) => (
+  const renderAvatar = (size: number) => (
     <View style={[styles.avatar, { width: size, height: size, borderRadius: size / 2, backgroundColor: peer.tint }]}>
-      {showPhoto ? (
-        <ChatImage
-          url={peer.photo}
-          style={{ width: size, height: size, borderRadius: size / 2 }}
-          resizeMode="cover"
-          onError={() => setPhotoFailed(true)}
-        />
-      ) : peer.avatar === 'team' ? (
+      {peer.avatar === 'team' ? (
         <GroupIcon size={size * 0.52} color={peer.tintColor} />
       ) : peer.avatar === 'announcement' ? (
         <MegaphoneIcon size={size * 0.52} color={peer.tintColor} />
       ) : (
-        <Text allowFontScaling={false} style={[styles.initials, { fontSize, color: peer.tintColor }]}>
-          {peer.initials}
-        </Text>
+        // While the name is still loading the photo waits too, so the avatar does not flash first.
+        <UserPhoto url={peer.name ? peer.photo : ''} size={size} label={peer.name} onFail={() => setFailedPhoto(peer.photo)} />
       )}
     </View>
   );
@@ -958,7 +962,7 @@ export const ConversationScreen: React.FC = () => {
             style={[styles.backButton, { paddingRight: s(4), height: s(80) }]}
           >
             <ChevronLeftIcon size={s(40)} />
-            {renderAvatar(s(76), fs(28))}
+            {renderAvatar(s(76))}
           </TouchableOpacity>
           <TouchableOpacity
             activeOpacity={0.7}

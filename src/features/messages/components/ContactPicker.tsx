@@ -6,7 +6,7 @@ import { useT } from '../../../i18n';
 import { typography } from '../../../theme/typography';
 import { ChevronLeftIcon, SearchIcon } from '../../tasks/components/TaskIcons';
 import { CheckIcon } from '../../family/FamilyIcons';
-import { initialsOf } from '../../family/data';
+import { UserPhoto } from '../../profile/UserPhoto';
 import { TeamPerson, TeamRole, refreshContacts, useTeamContacts } from '../teamChat';
 
 const NAVY = '#082855';
@@ -151,9 +151,7 @@ export const ContactPicker: React.FC<Props> = ({ visible, title, multiple, confi
                 style={[styles.row, index > 0 && styles.divider, { paddingVertical: s(12) }]}
               >
                 <View style={[styles.avatar, { width: s(72), height: s(72), borderRadius: s(36), backgroundColor: tint.bg }]}>
-                  <Text allowFontScaling={false} style={[styles.initials, { fontSize: fs(25), color: tint.color }]}>
-                    {initialsOf(person.name)}
-                  </Text>
+                  <UserPhoto url={person.avatarUrl} size={s(72)} label={person.name} />
                 </View>
                 <View style={[styles.flex, { marginLeft: s(14) }]}>
                   <Text allowFontScaling={false} numberOfLines={1} style={[styles.name, { fontSize: fs(25) }]}>
