@@ -44,6 +44,9 @@ import { TaskProgressScreen } from '../features/tasks/screens/TaskProgressScreen
 import { TaskSummaryScreen } from '../features/tasks/screens/TaskSummaryScreen';
 import { EvidenceCameraScreen } from '../features/tasks/screens/EvidenceCameraScreen';
 import { TaskResubmittedScreen, TaskSubmittedScreen } from '../features/tasks/screens/TaskSubmittedScreen';
+import { TeamCallScreen } from '../features/calling/screens/TeamCallScreen';
+import { TeamCallHistoryScreen } from '../features/calling/screens/TeamCallHistoryScreen';
+import { TeamContactScreen } from '../features/calling/screens/TeamContactScreen';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
@@ -226,6 +229,22 @@ export const AuthNavigator: React.FC = () => {
         name="EvidenceCamera"
         component={EvidenceCameraScreen}
         options={{ animation: 'slide_from_bottom' }}
+      />
+      {/* Team audio calling (UI only for now) */}
+      <Stack.Screen
+        name="TeamCall"
+        component={TeamCallScreen}
+        options={{ animation: 'fade_from_bottom', gestureEnabled: false, contentStyle: { backgroundColor: '#0E2B66' } }}
+      />
+      <Stack.Screen
+        name="TeamCallHistory"
+        component={TeamCallHistoryScreen}
+        options={{ animation: 'slide_from_right' }}
+      />
+      <Stack.Screen
+        name="TeamContact"
+        component={TeamContactScreen}
+        options={{ animation: 'slide_from_right' }}
       />
     </Stack.Navigator>
   );

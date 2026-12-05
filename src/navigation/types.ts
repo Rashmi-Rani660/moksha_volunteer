@@ -1,5 +1,6 @@
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RouteProp } from '@react-navigation/native';
+import type { CallDirection, CallPerson } from '../features/calling/callData';
 
 export type RootStackParamList = {
   VideoSplash: undefined;
@@ -39,6 +40,12 @@ export type RootStackParamList = {
   TaskSubmitted: { taskId: string };
   TaskResubmitted: { taskId: string };
   EvidenceCamera: { kind: 'photo' | 'video' | 'document' | 'location' };
+  /** Team audio call (UI only for now): outgoing from a contact or chat, incoming as a demo */
+  TeamCall: { person: CallPerson; direction: CallDirection };
+  /** Team audio call history (All / Incoming / Outgoing / Missed) */
+  TeamCallHistory: undefined;
+  /** A staff member's or volunteer's card with Audio Call and Message */
+  TeamContact: { person: CallPerson };
 };
 
 export type NavigationProp<T extends keyof RootStackParamList> =

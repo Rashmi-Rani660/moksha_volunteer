@@ -10,6 +10,7 @@ import { MessageIcon, SearchIcon } from '../../tasks/components/TaskIcons';
 import { initialsOf } from '../data';
 import { TeamRole, refreshContacts, useTeamContacts } from '../../messages/teamChat';
 import { ROLE_TINT } from '../../messages/components/ContactPicker';
+import { HandsetIcon } from '../../calling/CallIcons';
 
 const NAVY = '#082855';
 const BODY = '#3C4F6B';
@@ -114,6 +115,13 @@ export const FamilyContactsScreen: React.FC = () => {
               const tint = ROLE_TINT[person.role];
               return (
                 <View key={person.id} style={[styles.row, index > 0 && styles.divider, { paddingVertical: s(12), paddingHorizontal: s(14) }]}>
+                  <TouchableOpacity
+                    activeOpacity={0.8}
+                    onPress={() => navigation.navigate('TeamContact', { person })}
+                    accessibilityRole="button"
+                    accessibilityLabel={person.name}
+                    style={[styles.row, styles.flex]}
+                  >
                   <View style={[styles.avatar, { width: s(68), height: s(68), borderRadius: s(34), backgroundColor: tint.bg }]}>
                     <Text allowFontScaling={false} style={[styles.initials, { fontSize: fs(25), color: tint.color }]}>
                       {initialsOf(person.name)}
@@ -134,6 +142,16 @@ export const FamilyContactsScreen: React.FC = () => {
                       </Text>
                     </View>
                   </View>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    activeOpacity={0.8}
+                    onPress={() => navigation.navigate('TeamCall', { person, direction: 'outgoing' })}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${t('Audio Call')} ${person.name}`}
+                    style={[styles.action, styles.callAction, { width: s(64), height: s(64), borderRadius: s(32), marginLeft: s(8) }]}
+                  >
+                    <HandsetIcon size={s(30)} />
+                  </TouchableOpacity>
                   <TouchableOpacity
                     activeOpacity={0.8}
                     onPress={() => navigation.navigate('Conversation', { userId: person.id })}
@@ -175,4 +193,5 @@ const styles = StyleSheet.create({
   badgeText: { fontFamily: typography.fonts.semibold },
   meta: { fontFamily: typography.fonts.regular, color: BODY },
   action: { alignItems: 'center', justifyContent: 'center', backgroundColor: '#EAF0FB' },
+  callAction: { backgroundColor: '#22A45D' },
 });
