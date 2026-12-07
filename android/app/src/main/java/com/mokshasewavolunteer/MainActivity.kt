@@ -26,12 +26,14 @@ class MainActivity : ReactActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(null)
     MokshaAlert.handleAppIntent(this, intent, keepForJs = false)
+    TeamCall.handleAppIntent(this, intent)
   }
 
   /** The app was already open: JS picks the alert up when it comes to the front (consumePendingAction). */
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     MokshaAlert.handleAppIntent(this, intent, keepForJs = true)
+    TeamCall.handleAppIntent(this, intent)
   }
 
   /**
@@ -40,7 +42,17 @@ class MainActivity : ReactActivity() {
    */
   override fun createReactActivityDelegate(): ReactActivityDelegate =
       object : DefaultReactActivityDelegate(this, mainComponentName, fabricEnabled) {
-        override fun getLaunchOptions(): Bundle? =
-          intent?.getStringExtra(MokshaAlert.EXTRA_DATA)?.let { Bundle().apply { putString("alertData", it) } }
+        override fun getLaunchOptions(): Bundle? {
+          val alert = intent?.getStringExtra(MokshaAlert.EXTRA_DATA)
+          // Opened from a team call's notification (Answer / the full-screen call screen / a missed call)
+          val callAction = intent?.getStringExtra(TeamCall.EXTRA_ACTION)
+          val callData = intent?.getStringExtra(TeamCall.EXTRA_DATA)
+          if (alert == null && callAction == null) return null
+          return Bundle().apply {
+            alert?.let { putString("alertData", it) }
+            if (callAction != null) putString("callAction", callAction)
+            if (callData != null) putString("callData", callData)
+          }
+        }
       }
 }

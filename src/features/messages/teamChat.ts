@@ -295,6 +295,20 @@ export const unshareItems = async (ids: string[]): Promise<void> => {
 
 let socket: Socket | null = null;
 
+/** Other features on the same signed-in socket (team audio calls): told of each new socket once. */
+type SocketListener = (s: Socket) => void;
+const socketListeners = new Set<SocketListener>();
+export const onTeamSocket = (listener: SocketListener): (() => void) => {
+  socketListeners.add(listener);
+  if (socket) {
+    listener(socket);
+  }
+  return () => {
+    socketListeners.delete(listener);
+  };
+};
+export const getTeamSocket = (): Socket | null => socket;
+
 const connect = (token: string) => {
   socket?.disconnect();
   socket = io(API_BASE_URL.replace(/\/api\/v1\/?$/, ''), {
@@ -303,6 +317,8 @@ const connect = (token: string) => {
     auth: { token },
     reconnection: true,
   });
+  const created = socket;
+  socketListeners.forEach(listener => listener(created));
 
   socket.on('connect', () => {
     refreshConversations().catch(() => {});

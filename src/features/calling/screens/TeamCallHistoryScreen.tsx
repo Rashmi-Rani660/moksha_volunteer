@@ -1,14 +1,14 @@
-import React, { useMemo, useState } from 'react';
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import React, { useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, RefreshControl, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { MainScreenFrame } from '../../../components/layout/MainScreenFrame';
 import { NavigationProp } from '../../../navigation/types';
 import { useDesignScale } from '../../../theme/responsive';
 import { typography } from '../../../theme/typography';
 import { useT } from '../../../i18n';
-import { ArrowInIcon, ArrowOutIcon, MissedCallIcon } from '../../family/FamilyIcons';
+import { ArrowInIcon, ArrowOutIcon, MicIcon, MissedCallIcon } from '../../family/FamilyIcons';
+import { ChevronRightIcon } from '../../tasks/components/TaskIcons';
 import { ContactPicker } from '../../messages/components/ContactPicker';
-import type { TeamPerson } from '../../messages/teamChat';
 import { HandsetIcon, HandsetOutlineIcon } from '../CallIcons';
 import { RoleChip, SmallAvatar } from '../components/PersonBadge';
 import {
@@ -18,12 +18,15 @@ import {
   CallRecord,
   STATUS_LABEL,
   dayLabelOf,
-  demoCaller,
   durationLabel,
-  matchesFilter,
+  loadMoreCallHistory,
+  refreshCallHistory,
+  setVisibleHistory,
   sameDay,
   timeOf,
+  toCallPerson,
   typeLabel,
+  useCallCounts,
   useCallHistory,
 } from '../callData';
 
@@ -39,49 +42,60 @@ const STATUS_TONE: Record<CallRecord['status'], { bg: string; fg: string }> = {
   missed: { bg: '#FDE7E7', fg: RED },
   declined: { bg: '#FFF1DC', fg: '#B45309' },
   cancelled: { bg: '#EEF2F9', fg: BODY },
+  busy: { bg: '#FFF1DC', fg: '#B45309' },
+  unavailable: { bg: '#EEF2F9', fg: BODY },
+  failed: { bg: '#FDE7E7', fg: RED },
 };
 
-const toCallPerson = (p: TeamPerson): CallPerson => ({
-  id: p.id,
-  name: p.name,
-  role: p.role,
-  designation: p.designation,
-  department: p.department,
-  avatarUrl: p.avatarUrl,
-  phone: p.phone,
-});
-
-/** Team audio calls: All / Incoming / Outgoing / Missed, grouped by day. UI only, dummy data. */
+/** Team audio calls from the server: All / Incoming / Outgoing / Missed / Rejected, grouped by day. */
 export const TeamCallHistoryScreen: React.FC = () => {
   const navigation = useNavigation<NavigationProp<'TeamCallHistory'>>();
   const { s, fst: fs } = useDesignScale();
   const { t } = useT();
-  const all = useCallHistory();
   const [filter, setFilter] = useState<CallFilter>('all');
+  const list = useCallHistory(filter);
+  const counts = useCallCounts();
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [pulling, setPulling] = useState(false);
 
-  const counts = useMemo(() => {
-    const result: Record<CallFilter, number> = { all: 0, incoming: 0, outgoing: 0, missed: 0 };
-    CALL_FILTERS.forEach(item => {
-      result[item.key] = all.filter(call => matchesFilter(call, item.key)).length;
-    });
-    return result;
-  }, [all]);
+  // Each tab loads when opened (and again on every visit, so a call just made is there)
+  useEffect(() => {
+    refreshCallHistory(filter).catch(() => {});
+  }, [filter]);
+  useEffect(() => navigation.addListener('focus', () => refreshCallHistory(filter).catch(() => {})), [navigation, filter]);
+  // Which tab is on screen: after a call only that one loads again
+  useEffect(() => {
+    const show = () => setVisibleHistory(filter);
+    const hide = () => setVisibleHistory(null);
+    if (navigation.isFocused()) {
+      show();
+    }
+    const offFocus = navigation.addListener('focus', show);
+    const offBlur = navigation.addListener('blur', hide);
+    return () => {
+      offFocus();
+      offBlur();
+      hide();
+    };
+  }, [navigation, filter]);
+
+  const onPull = () => {
+    setPulling(true);
+    refreshCallHistory(filter).finally(() => setPulling(false));
+  };
 
   const groups = useMemo(() => {
     const result: Array<{ at: number; items: CallRecord[] }> = [];
-    all
-      .filter(call => matchesFilter(call, filter))
-      .forEach(call => {
-        const last = result[result.length - 1];
-        if (last && sameDay(last.at, call.at)) {
-          last.items.push(call);
-        } else {
-          result.push({ at: call.at, items: [call] });
-        }
-      });
+    list.items.forEach(call => {
+      const last = result[result.length - 1];
+      if (last && sameDay(last.at, call.at)) {
+        last.items.push(call);
+      } else {
+        result.push({ at: call.at, items: [call] });
+      }
+    });
     return result;
-  }, [all, filter]);
+  }, [list.items]);
 
   const callPerson = (person: CallPerson) => navigation.navigate('TeamCall', { person, direction: 'outgoing' });
 
@@ -120,10 +134,19 @@ export const TeamCallHistoryScreen: React.FC = () => {
               {duration ? `  •  ${duration}` : ''}
             </Text>
           </View>
-          <View style={[styles.status, { backgroundColor: tone.bg, borderRadius: s(8), paddingHorizontal: s(10), paddingVertical: s(2), marginTop: s(6) }]}>
-            <Text allowFontScaling={false} style={[styles.statusText, { fontSize: fs(18), color: tone.fg }]}>
-              {t(STATUS_LABEL[call.status])}
-            </Text>
+          <View style={[styles.row, { marginTop: s(6), columnGap: s(8) }]}>
+            <View style={[styles.status, { backgroundColor: tone.bg, borderRadius: s(8), paddingHorizontal: s(10), paddingVertical: s(2) }]}>
+              <Text allowFontScaling={false} style={[styles.statusText, { fontSize: fs(18), color: tone.fg }]}>
+                {t(STATUS_LABEL[call.status])}
+              </Text>
+            </View>
+            {call.recording?.status === 'ready' && (
+              <View style={[styles.status, styles.recorded, { borderRadius: s(8), paddingHorizontal: s(10), paddingVertical: s(2) }]}>
+                <Text allowFontScaling={false} style={[styles.statusText, { fontSize: fs(18), color: BLUE }]}>
+                  ● {t('Recorded')}
+                </Text>
+              </View>
+            )}
           </View>
         </View>
         <TouchableOpacity
@@ -148,6 +171,7 @@ export const TeamCallHistoryScreen: React.FC = () => {
         title={t('Team Calls')}
         subtitle={t('Audio calls with staff and volunteers')}
         active="home"
+        refreshControl={<RefreshControl refreshing={pulling} onRefresh={onPull} colors={[BLUE]} />}
         headerRight={
           <TouchableOpacity
             activeOpacity={0.85}
@@ -164,8 +188,30 @@ export const TeamCallHistoryScreen: React.FC = () => {
         }
       >
         <View style={styles.content}>
+          {/* Call recordings */}
+          <TouchableOpacity
+            activeOpacity={0.8}
+            onPress={() => navigation.navigate('CallRecordings')}
+            accessibilityRole="button"
+            accessibilityLabel={t('Call Recordings')}
+            style={[styles.row, styles.card, { padding: s(16), borderRadius: s(20), marginBottom: s(14) }]}
+          >
+            <View style={[styles.recIcon, { width: s(64), height: s(64), borderRadius: s(32) }]}>
+              <MicIcon size={s(32)} color={BLUE} />
+            </View>
+            <View style={[styles.flex, { marginLeft: s(14) }]}>
+              <Text allowFontScaling={false} style={[styles.name, { fontSize: fs(25) }]}>
+                {t('Call Recordings')}
+              </Text>
+              <Text allowFontScaling={false} numberOfLines={1} style={[styles.meta, { fontSize: fs(20) }]}>
+                {t('Listen to your recorded calls')}
+              </Text>
+            </View>
+            <ChevronRightIcon size={s(30)} color={BLUE} />
+          </TouchableOpacity>
+
           {/* Filters */}
-          <View style={[styles.row, { columnGap: s(8) }]}>
+          <View style={[styles.row, { columnGap: s(6) }]}>
             {CALL_FILTERS.map(item => {
               const selected = filter === item.key;
               return (
@@ -191,7 +237,7 @@ export const TeamCallHistoryScreen: React.FC = () => {
                     numberOfLines={1}
                     adjustsFontSizeToFit
                     minimumFontScale={0.7}
-                    style={[styles.tabText, { fontSize: fs(21), color: selected ? NAVY : BODY }, item.key === 'missed' && counts.missed > 0 && !selected && { color: RED }]}
+                    style={[styles.tabText, { fontSize: fs(19), color: selected ? NAVY : BODY }, item.key === 'missed' && counts.missed > 0 && !selected && { color: RED }]}
                   >
                     {t(item.label)} ({counts[item.key]})
                   </Text>
@@ -203,10 +249,16 @@ export const TeamCallHistoryScreen: React.FC = () => {
           {/* Calls, grouped by day */}
           {groups.length === 0 ? (
             <View style={[styles.emptyBox, { marginTop: s(40), padding: s(30), borderRadius: s(20) }]}>
-              <HandsetOutlineIcon size={s(60)} color="#9AAAC4" />
-              <Text allowFontScaling={false} style={[styles.empty, { fontSize: fs(24), marginTop: s(12) }]}>
-                {t('No calls in this category.')}
-              </Text>
+              {list.loading || !list.loaded ? (
+                <ActivityIndicator color={BLUE} />
+              ) : (
+                <>
+                  <HandsetOutlineIcon size={s(60)} color="#9AAAC4" />
+                  <Text allowFontScaling={false} style={[styles.empty, { fontSize: fs(24), marginTop: s(12) }]}>
+                    {list.error ? t('Calls could not be loaded. Pull down to try again.') : t('No calls in this category.')}
+                  </Text>
+                </>
+              )}
             </View>
           ) : (
             groups.map(group => (
@@ -219,20 +271,24 @@ export const TeamCallHistoryScreen: React.FC = () => {
             ))
           )}
 
-          {/* Demo only, until real calling exists: shows the incoming call screen */}
-          <TouchableOpacity
-            activeOpacity={0.8}
-            onPress={() => navigation.navigate('TeamCall', { person: demoCaller(), direction: 'incoming' })}
-            accessibilityRole="button"
-            style={[styles.demo, { marginTop: s(28), borderRadius: s(16), paddingVertical: s(16) }]}
-          >
-            <Text allowFontScaling={false} style={[styles.demoText, { fontSize: fs(21) }]}>
-              {t('Preview incoming call (demo)')}
-            </Text>
-          </TouchableOpacity>
-          <Text allowFontScaling={false} style={[styles.note, { fontSize: fs(18), marginTop: s(10) }]}>
-            {t('Calling is in preview: calls are not connected yet.')}
-          </Text>
+          {/* Older calls, a page at a time */}
+          {list.hasMore && groups.length > 0 && (
+            <TouchableOpacity
+              activeOpacity={0.8}
+              disabled={list.loading}
+              onPress={() => loadMoreCallHistory(filter)}
+              accessibilityRole="button"
+              style={[styles.more, { marginTop: s(22), borderRadius: s(16), paddingVertical: s(16) }]}
+            >
+              {list.loading ? (
+                <ActivityIndicator color={BLUE} />
+              ) : (
+                <Text allowFontScaling={false} style={[styles.moreText, { fontSize: fs(21) }]}>
+                  {t('Load older calls')}
+                </Text>
+              )}
+            </TouchableOpacity>
+          )}
           <View style={{ height: s(40) }} />
         </View>
       </MainScreenFrame>
@@ -275,13 +331,14 @@ const styles = StyleSheet.create({
   name: { fontFamily: typography.fonts.semibold, color: NAVY, flexShrink: 1 },
   meta: { fontFamily: typography.fonts.regular, color: '#5B6B84', flexShrink: 1 },
   status: { alignSelf: 'flex-start' },
+  recorded: { backgroundColor: '#E6EEFB' },
+  recIcon: { alignItems: 'center', justifyContent: 'center', backgroundColor: '#EAF0FB' },
   statusText: { fontFamily: typography.fonts.semibold },
   callBack: { alignItems: 'center', justifyContent: 'center', backgroundColor: '#EAF0FB', borderWidth: 1, borderColor: '#D6E1F5' },
   newCall: { flexDirection: 'row', alignItems: 'center', backgroundColor: NAVY },
   newCallText: { fontFamily: typography.fonts.semibold, color: '#FFFFFF' },
   emptyBox: { alignItems: 'center', backgroundColor: '#F4F7FC' },
   empty: { fontFamily: typography.fonts.medium, color: BODY, textAlign: 'center' },
-  demo: { alignItems: 'center', borderWidth: 1.5, borderStyle: 'dashed', borderColor: '#B9CDF0', backgroundColor: '#F6F9FF' },
-  demoText: { fontFamily: typography.fonts.semibold, color: BLUE },
-  note: { fontFamily: typography.fonts.regular, color: '#7C8CA6', textAlign: 'center' },
+  more: { alignItems: 'center', borderWidth: 1, borderColor: '#B9CDF0', backgroundColor: '#F6F9FF' },
+  moreText: { fontFamily: typography.fonts.semibold, color: BLUE },
 });

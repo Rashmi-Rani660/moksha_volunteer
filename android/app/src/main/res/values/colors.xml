@@ -11,4 +11,5 @@
     <color name="alert_muted_blue">#6B7A99</color>
     <color name="alert_sand_tint">#F7E4C2</color>
     <color name="alert_backdrop">#A601204A</color>
+    <color name="call_background">#0E2B66</color>
 </resources>

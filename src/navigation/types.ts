@@ -40,10 +40,12 @@ export type RootStackParamList = {
   TaskSubmitted: { taskId: string };
   TaskResubmitted: { taskId: string };
   EvidenceCamera: { kind: 'photo' | 'video' | 'document' | 'location' };
-  /** Team audio call (UI only for now): outgoing from a contact or chat, incoming as a demo */
-  TeamCall: { person: CallPerson; direction: CallDirection };
+  /** Team audio call: the screen of the call going on (callManager). With a person + outgoing it places the call. */
+  TeamCall: { person?: CallPerson; direction?: CallDirection } | undefined;
   /** Team audio call history (All / Incoming / Outgoing / Missed) */
   TeamCallHistory: undefined;
+  /** Recorded team calls with a player */
+  CallRecordings: undefined;
   /** A staff member's or volunteer's card with Audio Call and Message */
   TeamContact: { person: CallPerson };
 };

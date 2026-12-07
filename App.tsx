@@ -9,8 +9,11 @@ import { InAppNotificationBanner } from './src/components/common/InAppNotificati
 import { ChatMessageToast } from './src/components/common/ChatMessageToast';
 import { pushNotificationService } from './src/services/notifications/pushNotificationService';
 
-/** alertData: launch option from MainActivity when the app is opened from an alert's View Details. */
-function App({ alertData }: { alertData?: string }): React.JSX.Element {
+/**
+ * Launch options from MainActivity: alertData when the app is opened from an alert's View Details;
+ * callAction when it is opened from a team call's notification (Answer / the call screen / a missed call).
+ */
+function App({ alertData, callAction }: { alertData?: string; callAction?: string }): React.JSX.Element {
   useEffect(() => {
     pushNotificationService.init().catch(() => {});
     pushNotificationService.logTokenForDev();
@@ -24,7 +27,7 @@ function App({ alertData }: { alertData?: string }): React.JSX.Element {
       <LanguageProvider>
         <BackgroundMusicProvider>
           <TaskProgressProvider>
-            <RootNavigator alertData={alertData} />
+            <RootNavigator alertData={alertData} callAction={callAction} />
             <InAppNotificationBanner />
             <ChatMessageToast />
           </TaskProgressProvider>

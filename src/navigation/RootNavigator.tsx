@@ -6,6 +6,7 @@ import { authService } from '../features/auth/services/authService';
 import { AuthNavigator } from './AuthNavigator';
 import { navigationRef } from './ref';
 import { pushNotificationService } from '../services/notifications/pushNotificationService';
+import { CallHost } from '../features/calling/CallHost';
 
 /** The screens to open on when the app was started from an alert's "View Details". */
 function alertStartState(alertData?: string): InitialState | null {
@@ -42,12 +43,25 @@ function pushStartState(data: Record<string, string>): InitialState {
 /** How long to wait for Firebase to say whether a notification started the app */
 const LAUNCH_CHECK_MS = 1500;
 
+/** Opened from a team call's notification: the call screen (or Call History for a missed call), Home behind it. */
+function callStartState(callAction?: string): InitialState | null {
+  if (callAction === 'open' || callAction === 'accept') {
+    return { index: 1, routes: [{ name: 'Home' }, { name: 'TeamCall' }] };
+  }
+  if (callAction === 'history') {
+    return { index: 1, routes: [{ name: 'Home' }, { name: 'TeamCallHistory' }] };
+  }
+  return null;
+}
+
 type Props = {
   /** JSON of the alert the app was opened from (MainActivity launch option), if any. */
   alertData?: string;
+  /** The team call notification action the app was opened from (MainActivity launch option), if any. */
+  callAction?: string;
 };
 
-export const RootNavigator: React.FC<Props> = ({ alertData }) => {
+export const RootNavigator: React.FC<Props> = ({ alertData, callAction }) => {
   const [routeName, setRouteName] = useState<string | undefined>();
   // The UI starts over (also when Android reopens the app in a JS runtime that is still alive, e.g.
   // from the alert popup): until the splash reaches Home, a tapped alert is left for the splash.
@@ -55,7 +69,7 @@ export const RootNavigator: React.FC<Props> = ({ alertData }) => {
 
   // Opened from "View Details": straight to that task (Home behind it), no splash screens.
   // The saved login is restored first so the task can load; signed out -> the usual splash flow.
-  const [alertStart] = useState(() => alertStartState(alertData));
+  const [alertStart] = useState(() => callStartState(callAction) ?? alertStartState(alertData));
   const [initialState, setInitialState] = useState<InitialState | undefined>();
   const [ready, setReady] = useState(false);
 
@@ -107,6 +121,8 @@ export const RootNavigator: React.FC<Props> = ({ alertData }) => {
       onStateChange={updateRoute}
     >
       <AuthNavigator />
+      {/* Team audio calls: opens the call screen for a call coming in or answered from a notification */}
+      <CallHost />
       {/* One music button above every screen, so it can be switched on / off from anywhere. */}
       <MusicButtonOverlay routeName={routeName} />
     </NavigationContainer>

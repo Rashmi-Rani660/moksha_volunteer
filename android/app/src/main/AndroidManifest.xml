@@ -6,6 +6,7 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- Task alert popup over the lock screen and over other apps (MokshaAlert). -->
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- Keeps the alert chime ringing until "View Details" (MokshaAlertService). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -16,6 +17,13 @@
     <!-- Speak-to-type in the remarks and feedback boxes. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Team audio calls (WebRTC): voice-call audio routing (earpiece / speaker / Bluetooth), the
+         ongoing call's foreground service keeping the microphone on, the screen off at the ear. -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <!-- Lets the app find the camera apps for photo and video capture (Android 11+). -->
     <queries>
@@ -63,6 +71,16 @@
         </intent-filter>
       </activity>
       <activity
+        android:name=".IncomingCallActivity"
+        android:theme="@style/Theme.MokshaCall"
+        android:launchMode="singleTask"
+        android:taskAffinity="com.mokshasewavolunteer.call"
+        android:excludeFromRecents="true"
+        android:showWhenLocked="true"
+        android:turnScreenOn="true"
+        android:screenOrientation="portrait"
+        android:exported="false" />
+      <activity
         android:name=".MokshaAlertActivity"
         android:theme="@style/Theme.MokshaAlert"
         android:launchMode="singleTask"
@@ -83,6 +101,26 @@
           <action android:name="com.google.android.c2dm.intent.RECEIVE" />
         </intent-filter>
       </receiver>
+      <!-- Team audio calls: incoming call pushes, Decline / Hang up, the ongoing call -->
+      <receiver
+        android:name=".CallPushReceiver"
+        android:exported="true"
+        android:permission="com.google.android.c2dm.permission.SEND">
+        <intent-filter>
+          <action android:name="com.google.android.c2dm.intent.RECEIVE" />
+        </intent-filter>
+      </receiver>
+      <receiver
+        android:name=".CallActionReceiver"
+        android:exported="false" />
+      <service
+        android:name=".TeamCallService"
+        android:exported="false"
+        android:foregroundServiceType="microphone" />
+      <!-- react-native-webrtc's screen sharing service: not used (audio calls only) -->
+      <service
+        android:name="com.oney.WebRTCModule.MediaProjectionService"
+        tools:node="remove" />
         <provider
             android:name=".MokshaFileProvider"
             android:authorities="${applicationId}.mokshafileprovider"

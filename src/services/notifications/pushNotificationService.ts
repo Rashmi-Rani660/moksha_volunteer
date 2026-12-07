@@ -330,6 +330,11 @@ class PushNotificationService {
     this.messageUnsubscribe = onMessage(messaging, async (remoteMessage: RemoteMessage) => {
       console.log('[PushNotification] Foreground notification received:', remoteMessage);
 
+      // Team audio calls: the call screen shows them (socket); the push only rings a phone where the app is not open
+      if ((remoteMessage.data as Record<string, string> | undefined)?.team_call === '1') {
+        return;
+      }
+
       // Team chat: the chat itself updates live; only a small banner, never the task alert popup.
       if ((remoteMessage.data as Record<string, string> | undefined)?.type === 'team_chat') {
         const chat = remoteMessage.data as Record<string, string>;

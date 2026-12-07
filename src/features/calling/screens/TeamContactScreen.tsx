@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useState } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { MainScreenFrame } from '../../../components/layout/MainScreenFrame';
@@ -11,7 +11,7 @@ import { BuildingIcon, PhoneIcon } from '../../profile/ProfileIcons';
 import { MessageIcon } from '../../tasks/components/TaskIcons';
 import { HandsetIcon } from '../CallIcons';
 import { RoleChip, SmallAvatar } from '../components/PersonBadge';
-import { STATUS_LABEL, dayLabelOf, durationLabel, timeOf, typeLabel, useCallHistory } from '../callData';
+import { CallRecord, STATUS_LABEL, dayLabelOf, durationLabel, fetchCallsWith, timeOf, typeLabel } from '../callData';
 
 const NAVY = '#082855';
 const BODY = '#3C4F6B';
@@ -27,10 +27,18 @@ export const TeamContactScreen: React.FC = () => {
   const { person } = params;
   const { s, fst: fs } = useDesignScale();
   const { t } = useT();
-  const history = useCallHistory();
-  const calls = useMemo(() => history.filter(call => call.person.id === person.id).slice(0, 10), [history, person.id]);
-  // The dummy people of the call history have no real chat to open
-  const canMessage = !person.id.startsWith('mock-');
+  const [calls, setCalls] = useState<CallRecord[]>([]);
+  // The calls with this person, from the server (again on every visit: after a call it is there)
+  useEffect(
+    () =>
+      navigation.addListener('focus', () => {
+        fetchCallsWith(person.id)
+          .then(setCalls)
+          .catch(() => {});
+      }),
+    [navigation, person.id],
+  );
+  const canMessage = Boolean(person.id);
   const role = t(person.role === 'volunteer' ? 'Volunteer' : 'Staff');
 
   const details = [

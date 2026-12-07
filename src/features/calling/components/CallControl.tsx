@@ -12,6 +12,8 @@ interface Props {
   tone: 'red' | 'green' | 'toggle';
   active?: boolean;
   disabled?: boolean;
+  /** false: the round button only (the call screen's bottom bar); the label stays for screen readers */
+  showLabel?: boolean;
 }
 
 const BG = {
@@ -22,7 +24,7 @@ const BG = {
 };
 
 /** One round button of the call screens, with its label underneath */
-export const CallControl: React.FC<Props> = ({ label, icon, onPress, size, fontSize, tone, active, disabled }) => {
+export const CallControl: React.FC<Props> = ({ label, icon, onPress, size, fontSize, tone, active, disabled, showLabel = true }) => {
   const backgroundColor = tone === 'red' ? BG.red : tone === 'green' ? BG.green : active ? BG.toggleOn : BG.toggleOff;
   return (
     <View style={styles.wrap}>
@@ -42,9 +44,11 @@ export const CallControl: React.FC<Props> = ({ label, icon, onPress, size, fontS
       >
         {icon}
       </TouchableOpacity>
-      <Text allowFontScaling={false} numberOfLines={1} style={[styles.label, { fontSize, marginTop: size * 0.16 }]}>
-        {label}
-      </Text>
+      {showLabel && (
+        <Text allowFontScaling={false} numberOfLines={1} style={[styles.label, { fontSize, marginTop: size * 0.16 }]}>
+          {label}
+        </Text>
+      )}
     </View>
   );
 };

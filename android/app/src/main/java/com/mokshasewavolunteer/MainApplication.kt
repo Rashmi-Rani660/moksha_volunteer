@@ -17,6 +17,8 @@ import com.facebook.react.ReactNativeApplicationEntryPoint.loadReactNative
 import com.facebook.react.defaults.DefaultReactHost.getDefaultReactHost
 import com.facebook.react.modules.network.OkHttpClientProvider
 import java.util.concurrent.TimeUnit
+import com.oney.WebRTCModule.WebRTCModuleOptions
+import org.webrtc.audio.JavaAudioDeviceModule
 
 class MainApplication : Application(), ReactApplication {
 
@@ -40,9 +42,16 @@ class MainApplication : Application(), ReactApplication {
         .connectTimeout(10, TimeUnit.SECONDS)
         .build()
     }
+    // WebRTC's microphone, as react-native-webrtc would make it, plus a copy of every 10 ms of it
+    // to the call recorder (it only keeps them while a call is being recorded)
+    WebRTCModuleOptions.getInstance().audioDeviceModule = JavaAudioDeviceModule.builder(this)
+      .setEnableVolumeLogger(false)
+      .setSamplesReadyCallback(TeamCallRecorder)
+      .createAudioDeviceModule()
     loadReactNative(this)
     createNotificationChannel()
     MokshaAlert.createChannels(this)
+    TeamCall.createChannels(this)
     MokshaAlert.trackAppVisibility(this)
   }
 

@@ -1,10 +1,11 @@
 import { useSyncExternalStore } from 'react';
 import type { TeamPerson } from '../messages/teamChat';
+import { callApi, CallRecordingInfo, HistoryFilter, ServerCall } from './services/callApi';
 
 /**
- * Team audio calling: UI ONLY (5 Dec 2026). No audio, network, WebRTC or backend yet: the call
- * screens run on local state, and the call history is dummy data kept in memory (plus the calls
- * made in this session). When real calling is built, this file is the one to replace with the API.
+ * Team audio calls: the call history from the backend (GET /team-calls), a page at a time per tab,
+ * plus the labels and formatting the call screens share. Nothing here is made up: every call is a
+ * record the server saved (see callManager.ts for the calls themselves).
  */
 
 /** Who a call is with: the same shape as a team chat contact */
@@ -12,7 +13,7 @@ export type CallPerson = Pick<TeamPerson, 'id' | 'name' | 'role' | 'designation'
 
 export type CallDirection = 'incoming' | 'outgoing';
 /** How a call ended, as the history shows it */
-export type CallStatus = 'completed' | 'missed' | 'declined' | 'cancelled';
+export type CallStatus = 'completed' | 'missed' | 'declined' | 'cancelled' | 'busy' | 'unavailable' | 'failed';
 
 export interface CallRecord {
   id: string;
@@ -21,43 +22,65 @@ export interface CallRecord {
   status: CallStatus;
   /** When the call started (epoch ms) */
   at: number;
-  /** Talk time in seconds; 0 when it was not answered */
+  /** Talk time in seconds (from the server); 0 when it was not answered */
   durationSec: number;
+  /** The call's recording (being made, or ready to play), if it has one */
+  recording: CallRecordingInfo | null;
 }
 
-// ─── Dummy data (UI demonstration) ─────────────────────────────────────────
+/** The server's status → what this person's history shows */
+export const toCallRecord = (call: ServerCall): CallRecord => {
+  let status: CallStatus;
+  switch (call.status) {
+    case 'ended':
+      status = 'completed';
+      break;
+    case 'rejected':
+      status = 'declined';
+      break;
+    case 'failed':
+      status = 'failed';
+      break;
+    case 'busy':
+      status = call.direction === 'incoming' ? 'missed' : 'busy';
+      break;
+    case 'unavailable':
+      status = call.direction === 'incoming' ? 'missed' : 'unavailable';
+      break;
+    default:
+      // cancelled / missed / timeout: missed for the receiver, not answered for the caller
+      status = call.direction === 'incoming' ? 'missed' : 'cancelled';
+  }
+  return {
+    id: call.id,
+    person: call.person,
+    direction: call.direction,
+    status,
+    at: call.at,
+    durationSec: call.durationSec || 0,
+    recording: call.recording ?? null,
+  };
+};
 
-const MIN = 60 * 1000;
-const HOUR = 60 * MIN;
-const DAY = 24 * HOUR;
+// ─── History store: one list per tab ────────────────────────────────────────
 
-export const MOCK_PEOPLE: CallPerson[] = [
-  { id: 'mock-staff-1', name: 'Amit Sharma', role: 'staff', designation: 'Case Manager', department: 'Operations', avatarUrl: '', phone: '9800000001' },
-  { id: 'mock-vol-1', name: 'Priya Verma', role: 'volunteer', designation: 'Volunteer', department: 'Delhi', avatarUrl: '', phone: '9800000002' },
-  { id: 'mock-staff-2', name: 'Neha Gupta', role: 'staff', designation: 'Volunteer Coordinator', department: 'Volunteer & Community Outreach', avatarUrl: '', phone: '9800000003' },
-  { id: 'mock-vol-2', name: 'Rahul Singh', role: 'volunteer', designation: 'Volunteer', department: 'Varanasi', avatarUrl: '', phone: '9800000004' },
-  { id: 'mock-staff-3', name: 'Suresh Yadav', role: 'staff', designation: 'Field Executive', department: 'Operations', avatarUrl: '', phone: '9800000005' },
-];
+export type CallFilter = HistoryFilter;
 
-const [amit, priya, neha, rahul, suresh] = MOCK_PEOPLE;
-const now = Date.now();
+export interface HistoryList {
+  items: CallRecord[];
+  hasMore: boolean;
+  loading: boolean;
+  loaded: boolean;
+  error: string | null;
+}
 
-const MOCK_CALLS: CallRecord[] = [
-  { id: 'mock-c1', person: priya, direction: 'outgoing', status: 'completed', at: now - 25 * MIN, durationSec: 312 },
-  { id: 'mock-c2', person: amit, direction: 'incoming', status: 'completed', at: now - 2 * HOUR, durationSec: 95 },
-  { id: 'mock-c3', person: rahul, direction: 'incoming', status: 'missed', at: now - 4 * HOUR, durationSec: 0 },
-  { id: 'mock-c4', person: neha, direction: 'outgoing', status: 'cancelled', at: now - DAY - 1 * HOUR, durationSec: 0 },
-  { id: 'mock-c5', person: suresh, direction: 'incoming', status: 'completed', at: now - DAY - 3 * HOUR, durationSec: 1265 },
-  { id: 'mock-c6', person: priya, direction: 'incoming', status: 'declined', at: now - 3 * DAY, durationSec: 0 },
-  { id: 'mock-c7', person: amit, direction: 'outgoing', status: 'completed', at: now - 3 * DAY - 5 * HOUR, durationSec: 48 },
-  { id: 'mock-c8', person: rahul, direction: 'incoming', status: 'missed', at: now - 6 * DAY, durationSec: 0 },
-];
+const EMPTY_LIST: HistoryList = { items: [], hasMore: false, loading: false, loaded: false, error: null };
+const EMPTY_COUNTS: Record<CallFilter, number> = { all: 0, incoming: 0, outgoing: 0, missed: 0, rejected: 0 };
 
-// ─── In-memory call history (dummy data + calls made in this session) ─────
-
-let calls: CallRecord[] = [...MOCK_CALLS];
+let lists: Partial<Record<CallFilter, HistoryList>> = {};
+let counts: Record<CallFilter, number> = EMPTY_COUNTS;
 const listeners = new Set<() => void>();
-
+const emit = () => listeners.forEach(listener => listener());
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
   return () => {
@@ -65,35 +88,109 @@ const subscribe = (listener: () => void) => {
   };
 };
 
-/** Every call, newest first */
-export const useCallHistory = (): CallRecord[] => useSyncExternalStore(subscribe, () => calls);
+export const useCallHistory = (filter: CallFilter): HistoryList => useSyncExternalStore(subscribe, () => lists[filter] ?? EMPTY_LIST);
+export const useCallCounts = (): Record<CallFilter, number> => useSyncExternalStore(subscribe, () => counts);
 
-/** Adds a call the user just finished on the call screen (UI demonstration only) */
-export const logCall = (record: Omit<CallRecord, 'id'>) => {
-  calls = [{ ...record, id: `local-${record.at}` }, ...calls].sort((a, b) => b.at - a.at);
-  listeners.forEach(listener => listener());
+const setList = (filter: CallFilter, patch: Partial<HistoryList>) => {
+  lists = { ...lists, [filter]: { ...(lists[filter] ?? EMPTY_LIST), ...patch } };
+  emit();
+};
+
+const inFlight = new Map<string, Promise<void>>();
+
+/** Loads the first page of a tab again (pull to refresh, after a call). */
+export const refreshCallHistory = (filter: CallFilter = 'all'): Promise<void> => {
+  const key = `${filter}:first`;
+  const running = inFlight.get(key);
+  if (running) {
+    return running;
+  }
+  setList(filter, { loading: true, error: null });
+  const job = callApi
+    .history(filter)
+    .then(page => {
+      setList(filter, { items: page.items.map(toCallRecord), hasMore: page.hasMore, loading: false, loaded: true, error: null });
+      if (page.counts) {
+        counts = page.counts;
+        emit();
+      }
+    })
+    .catch((e: { message?: string }) => setList(filter, { loading: false, loaded: true, error: e?.message || 'Could not load calls' }))
+    .finally(() => inFlight.delete(key));
+  inFlight.set(key, job);
+  return job;
+};
+
+/** The next page of a tab (older calls). */
+export const loadMoreCallHistory = (filter: CallFilter): Promise<void> => {
+  const list = lists[filter];
+  if (!list || !list.hasMore || list.loading || !list.items.length) {
+    return Promise.resolve();
+  }
+  const before = list.items[list.items.length - 1].at;
+  setList(filter, { loading: true });
+  return callApi
+    .history(filter, before)
+    .then(page => {
+      const current = lists[filter] ?? EMPTY_LIST;
+      const seen = new Set(current.items.map(item => item.id));
+      setList(filter, {
+        items: [...current.items, ...page.items.map(toCallRecord).filter(item => !seen.has(item.id))],
+        hasMore: page.hasMore,
+        loading: false,
+      });
+    })
+    .catch(() => setList(filter, { loading: false }));
+};
+
+/** After a call ends: the tabs already opened show it (others load when opened). */
+/** The tab on screen right now (Call History open), else null */
+let visibleFilter: CallFilter | null = null;
+export const setVisibleHistory = (filter: CallFilter | null) => {
+  visibleFilter = filter;
+};
+
+/**
+ * A call just ended: only the tab on screen loads again. Other tabs load when they are opened (they
+ * always do), so nothing is fetched in the background for screens nobody is looking at.
+ */
+export const refreshLoadedHistory = () => {
+  if (visibleFilter) {
+    refreshCallHistory(visibleFilter).catch(() => {});
+  }
+};
+
+/** Signed out: nothing of the previous person stays on the phone's screen. */
+export const clearCallHistory = () => {
+  lists = {};
+  counts = EMPTY_COUNTS;
+  emit();
+};
+
+/** The calls with one person (Contact screen), newest first. */
+export const fetchCallsWith = async (userId: string): Promise<CallRecord[]> => {
+  const page = await callApi.history('all', undefined, userId);
+  return page.items.slice(0, 10).map(toCallRecord);
 };
 
 // ─── Labels and formatting ─────────────────────────────────────────────────
-
-export type CallFilter = 'all' | 'incoming' | 'outgoing' | 'missed';
 
 export const CALL_FILTERS: Array<{ key: CallFilter; label: string }> = [
   { key: 'all', label: 'All' },
   { key: 'incoming', label: 'Incoming' },
   { key: 'outgoing', label: 'Outgoing' },
   { key: 'missed', label: 'Missed' },
+  { key: 'rejected', label: 'Rejected' },
 ];
-
-/** Missed = an incoming call nobody answered; incoming / outgoing = the direction */
-export const matchesFilter = (call: CallRecord, filter: CallFilter) =>
-  filter === 'all' ? true : filter === 'missed' ? call.status === 'missed' : call.direction === filter && call.status !== 'missed';
 
 export const STATUS_LABEL: Record<CallStatus, string> = {
   completed: 'Completed',
   missed: 'Missed',
   declined: 'Declined',
   cancelled: 'Not answered',
+  busy: 'Busy',
+  unavailable: 'Unavailable',
+  failed: 'Failed',
 };
 
 /** "Incoming Call" / "Outgoing Call" / "Missed Call" */
@@ -120,6 +217,7 @@ export const durationLabel = (totalSec: number, min: string, sec: string) => {
 };
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const DAY = 24 * 60 * 60 * 1000;
 
 export const timeOf = (at: number) => {
   const date = new Date(at);
@@ -136,7 +234,7 @@ const dayKey = (at: number) => {
 
 export const sameDay = (a: number, b: number) => dayKey(a) === dayKey(b);
 
-/** "Today" / "Yesterday" / "2 Dec 2026" (the first two still to be translated) */
+/** "Today" / "Yesterday" / "2 Dec 2026" */
 export const dayLabelOf = (at: number) => {
   if (sameDay(at, Date.now())) {
     return 'Today';
@@ -148,5 +246,13 @@ export const dayLabelOf = (at: number) => {
   return `${date.getDate()} ${MONTHS[date.getMonth()]} ${date.getFullYear()}`;
 };
 
-/** A demo caller for the "incoming call" preview: someone from the history who is not me */
-export const demoCaller = (): CallPerson => MOCK_PEOPLE[Math.floor(Math.random() * MOCK_PEOPLE.length)];
+/** A chat contact as the person of a call */
+export const toCallPerson = (p: CallPerson): CallPerson => ({
+  id: p.id,
+  name: p.name,
+  role: p.role,
+  designation: p.designation,
+  department: p.department,
+  avatarUrl: p.avatarUrl,
+  phone: p.phone,
+});

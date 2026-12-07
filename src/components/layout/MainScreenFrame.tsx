@@ -1,5 +1,5 @@
 import React from 'react';
-import { ScrollView, StatusBar, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { RefreshControlProps, ScrollView, StatusBar, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ScenicBackground } from '../brand';
 import {
@@ -30,6 +30,8 @@ interface MainScreenFrameProps {
   onBack?: () => void;
   /** Sits at the right, just above the white sheet (only with hideGreeting). */
   headerRight?: React.ReactNode;
+  /** Pull-to-refresh for the scrolling content (optional). */
+  refreshControl?: React.ReactElement<RefreshControlProps>;
   children: React.ReactNode;
 }
 
@@ -45,6 +47,7 @@ export const MainScreenFrame: React.FC<MainScreenFrameProps> = ({
   hideGreeting,
   onBack,
   headerRight,
+  refreshControl,
   children,
 }) => {
   const { s, height } = useDesignScale();
@@ -115,6 +118,7 @@ export const MainScreenFrame: React.FC<MainScreenFrameProps> = ({
         <ScrollView
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
+          refreshControl={refreshControl}
           contentContainerStyle={{
             paddingHorizontal: s(18),
             paddingTop: s(18),
