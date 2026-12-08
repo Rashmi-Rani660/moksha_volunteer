@@ -1,12 +1,13 @@
-import React, { useCallback, useState } from 'react';
+import React, { useState } from 'react';
 import { ActivityIndicator, RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import { useNavigation } from '@react-navigation/native';
 import { MainScreenFrame } from '../../../components/layout/MainScreenFrame';
 import { NavigationProp } from '../../../navigation/types';
 import { useDesignScale } from '../../../theme/responsive';
 import { useT } from '../../../i18n';
 import { typography } from '../../../theme/typography';
-import { ApiAssignment, AssignmentStatus, fetchMyAssignments } from '../services/volunteerApiService';
+import { AssignmentStatus } from '../services/volunteerApiService';
+import { refreshAssignments, useAssignments, useRefreshAssignmentsOnFocus } from '../assignmentsStore';
 
 const NAVY = '#082855';
 const BLUE = '#1E56A0';
@@ -37,30 +38,19 @@ export const AssignmentsScreen: React.FC = () => {
   const navigation = useNavigation<NavigationProp<'Assignments'>>();
   const { s, fst: fs } = useDesignScale();
   const { t } = useT();
-  const [items, setItems] = useState<ApiAssignment[]>([]);
-  const [loading, setLoading] = useState(true);
+  // One list for Home, the tab and this screen; reloaded whenever it comes back into view (e.g. after accepting one)
+  const { items, loaded, error: loadError } = useAssignments();
+  useRefreshAssignmentsOnFocus();
+  const loading = !loaded && !loadError;
+  // An error only matters when there is nothing to show
+  const error = items.length ? '' : loadError;
   const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState('');
-
-  const load = useCallback(async (pull = false) => {
-    pull ? setRefreshing(true) : setLoading(true);
-    setError('');
-    try {
-      setItems(await fetchMyAssignments());
-    } catch (e: any) {
-      setError(e?.message || 'Could not load assignments.');
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
+  const load = (pull = false) => {
+    if (pull) {
+      setRefreshing(true);
     }
-  }, []);
-
-  // Reload whenever the screen comes back into view (e.g. after accepting one).
-  useFocusEffect(
-    useCallback(() => {
-      load();
-    }, [load]),
-  );
+    refreshAssignments().finally(() => setRefreshing(false));
+  };
 
   return (
     <MainScreenFrame
@@ -68,7 +58,7 @@ export const AssignmentsScreen: React.FC = () => {
       onBack={() => navigation.goBack()}
       title={t('My Assignments')}
       subtitle={t('Cases assigned to you by the office')}
-      active="profile">
+      active="tasks">
       {loading ? (
         <ActivityIndicator color={BLUE} style={{ marginTop: s(40) }} />
       ) : (

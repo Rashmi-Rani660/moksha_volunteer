@@ -14,7 +14,8 @@ export type TabKey = 'home' | 'tasks' | 'schedule' | 'notifications' | 'profile'
 
 export const TAB_LABELS: Record<TabKey, string> = {
   home: 'Home',
-  tasks: 'Tasks',
+  // A volunteer's work is assignments (the key stays 'tasks')
+  tasks: 'Assignments',
   schedule: 'Schedule',
   notifications: 'Notifications',
   profile: 'Profile',
@@ -46,7 +47,7 @@ export const useTabNavigation = (active: TabKey, onActivePress?: () => void) => 
       if (key === 'home') {
         navigation.popTo('Home');
       } else if (key === 'tasks') {
-        navigation.navigate('Tasks');
+        navigation.navigate('Assignments');
       } else if (key === 'notifications') {
         navigation.navigate('Notifications');
       } else if (key === 'schedule') {

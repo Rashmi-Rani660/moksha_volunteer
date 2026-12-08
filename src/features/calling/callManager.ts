@@ -7,7 +7,7 @@ import { API_BASE_URL } from '../../services/api/endpoints';
 import { apiClient } from '../../services/api/apiClient';
 import { getTeamSocket, onTeamSocket } from '../messages/teamChat';
 import { CallPerson, clearCallHistory, refreshLoadedHistory } from './callData';
-import { setRecordingMuted, startCallRecording, stopCallRecording, uploadPendingRecordings } from './callRecording';
+import { clearRecordingQueue, setRecordingMuted, startCallRecording, stopCallRecording, uploadPendingRecordings } from './callRecording';
 import { AudioRoute, CallNativeAction, teamCallNative } from './native/teamCallNative';
 import { callApi, IceConfig } from './services/callApi';
 
@@ -921,6 +921,8 @@ export const initCalls = () => {
       }
       finish(tr('Call ended'), null, { quiet: true });
       clearCallHistory();
+      // Recordings of this person's calls not sent yet are not sent with the next person's login
+      clearRecordingQueue().catch(() => {});
     }
   });
 };

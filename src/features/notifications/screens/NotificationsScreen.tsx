@@ -257,7 +257,8 @@ export const NotificationsScreen: React.FC = () => {
     } else if (item.taskRef) {
       navigation.navigate('TaskDetails', { taskId: item.taskRef });
     } else {
-      navigation.navigate('Tasks');
+      // A volunteer's work notices (new assignment, withdrawn …) are about their assignments
+      navigation.navigate('Assignments');
     }
   };
 

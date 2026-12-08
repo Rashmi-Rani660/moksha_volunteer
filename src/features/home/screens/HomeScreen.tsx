@@ -21,7 +21,8 @@ import { useDesignScale } from '../../../theme/responsive';
 import { useT } from '../../../i18n';
 import { typography } from '../../../theme/typography';
 import { SocialIcon, SocialKey } from '../components/SocialIcons';
-import { useRefreshTasksOnFocus, useTaskViews } from '../../tasks/progress/store';
+import { openAssignments, useAssignments, useRefreshAssignmentsOnFocus } from '../../volunteer/assignmentsStore';
+import { ROLE_LABEL } from '../../volunteer/screens/AssignmentsScreen';
 import { formatDate, formatTime } from '../../tasks/data';
 import { useTeamConversations } from '../../messages/teamChat';
 import {
@@ -30,7 +31,7 @@ import {
   ApiNotificationItem,
 } from '../../notifications/services/notificationApiService';
 
-type TileIcon = 'tasks' | 'family' | 'messages' | 'contacts' | 'schedule' | 'media' | 'notifications' | 'profile';
+type TileIcon = 'tasks' | 'family' | 'messages' | 'contacts' | 'calls' | 'schedule' | 'media' | 'notifications' | 'profile';
 
 interface QuickAction {
   id: string;
@@ -39,12 +40,15 @@ interface QuickAction {
 }
 
 const QUICK_ACTIONS: QuickAction[] = [
-  { id: 'tasks', title: 'My Tasks', icon: 'tasks' },
+  // A volunteer's work: the cases the office assigned them (tasks are for staff only)
+  { id: 'assignments', title: 'My Assignments', icon: 'tasks' },
   { id: 'family', title: 'Staff Support', icon: 'family' },
   // Team chat and the staff / volunteer list, here for now (they open without a case).
   { id: 'messages', title: 'Messages', icon: 'messages' },
   { id: 'media', title: 'Documents', icon: 'media' },
   { id: 'contacts', title: 'Contacts', icon: 'contacts' },
+  // Team audio calls: call history and call recordings (here for now)
+  { id: 'teamcalls', title: 'Audio Calls', icon: 'calls' },
   { id: 'profile', title: 'My Profile', icon: 'profile' },
 ];
 
@@ -85,12 +89,13 @@ export const HomeScreen: React.FC = () => {
   const tabBarHeight = useTabBarHeight();
 
   // Numbers on the screen are calculated, never typed in.
-  const taskViews = useTaskViews();
-  useRefreshTasksOnFocus();
-  const openTasks = taskViews
-    .filter(task => task.status !== 'completed')
-    .sort((a, b) => a.dueAt - b.dueAt);
-  const latestTask = openTasks[0];
+  const { items: assignments } = useAssignments();
+  useRefreshAssignmentsOnFocus();
+  const open = openAssignments(assignments);
+  // New ones waiting for the volunteer's Accept / Decline
+  const waiting = open.filter(a => a.status === 'ASSIGNED').length;
+  const latestAssignment = open[0];
+  const latestAt = latestAssignment ? new Date(latestAssignment.case?.scheduledAt ?? latestAssignment.createdAt).getTime() : NaN;
 
   const unreadCount = useUnreadCount();
   const [latestAlert, setLatestAlert] = useState<ApiNotificationItem | null>(null);
@@ -115,11 +120,11 @@ export const HomeScreen: React.FC = () => {
   );
 
   const unreadMessages = useTeamConversations().reduce((sum, item) => sum + item.unread, 0);
-  const tileBadges: Record<string, number> = { tasks: openTasks.length, notifications: unreadCount, messages: unreadMessages };
+  const tileBadges: Record<string, number> = { assignments: waiting, notifications: unreadCount, messages: unreadMessages };
 
   const handleTilePress = (action: QuickAction) => {
-    if (action.id === 'tasks') {
-      navigation.navigate('Tasks');
+    if (action.id === 'assignments') {
+      navigation.navigate('Assignments');
       return;
     }
     if (action.id === 'family') {
@@ -132,6 +137,10 @@ export const HomeScreen: React.FC = () => {
     }
     if (action.id === 'contacts') {
       navigation.navigate('FamilyContacts');
+      return;
+    }
+    if (action.id === 'teamcalls') {
+      navigation.navigate('TeamCallHistory');
       return;
     }
     if (action.id === 'schedule') {
@@ -152,8 +161,8 @@ export const HomeScreen: React.FC = () => {
   };
 
   const handleLatestTaskPress = () => {
-    if (latestTask) {
-      navigation.navigate('TaskDetails', { taskId: latestTask.id });
+    if (latestAssignment) {
+      navigation.navigate('AssignmentDetail', { assignmentId: latestAssignment._id });
     }
   };
 
@@ -215,6 +224,17 @@ export const HomeScreen: React.FC = () => {
             <Path d="M7.5 17a4 4 0 0 1 8 0" {...common} />
             <Line x1="19" y1="7" x2="21" y2="7" {...common} />
             <Line x1="19" y1="12" x2="21" y2="12" {...common} />
+          </Svg>
+        );
+      case 'calls':
+        return (
+          <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+            <Path
+              d="M21 16.4v2.9a1.9 1.9 0 0 1-2.1 1.9 18.8 18.8 0 0 1-8.2-2.9 18.5 18.5 0 0 1-5.7-5.7A18.8 18.8 0 0 1 2.1 4.3 1.9 1.9 0 0 1 4 2.2h2.9a1.9 1.9 0 0 1 1.9 1.6c.1.9.4 1.8.7 2.7a1.9 1.9 0 0 1-.4 2L7.8 9.7a15.2 15.2 0 0 0 5.7 5.7l1.2-1.2a1.9 1.9 0 0 1 2-.4c.9.3 1.8.6 2.7.7a1.9 1.9 0 0 1 1.6 1.9z"
+              {...common}
+            />
+            <Path d="M15 3.5a5.5 5.5 0 0 1 5.5 5.5" {...common} />
+            <Path d="M15 7a2 2 0 0 1 2 2" {...common} />
           </Svg>
         );
       case 'schedule':
@@ -351,7 +371,7 @@ export const HomeScreen: React.FC = () => {
           {/* Urgent / important announcements not read yet */}
           <AnnouncementBanner />
 
-          {/* 6 Quick Action cards (3 columns x 2 rows) */}
+          {/* Quick Action cards (3 columns) */}
           <View style={styles.gridContainer}>
             {QUICK_ACTIONS.map(action => {
               const badgeCount = tileBadges[action.id] ?? 0;
@@ -420,8 +440,8 @@ export const HomeScreen: React.FC = () => {
             })}
           </View>
 
-          {/* Latest Task Card */}
-          {latestTask ? (
+          {/* Latest Assignment Card: the one to answer / do next */}
+          {latestAssignment ? (
           <TouchableOpacity
             activeOpacity={0.88}
             onPress={handleLatestTaskPress}
@@ -430,7 +450,7 @@ export const HomeScreen: React.FC = () => {
               { marginTop: s(2), borderRadius: s(16), paddingHorizontal: s(16), height: s(108) },
             ]}
             accessibilityRole="button"
-            accessibilityLabel={t('Latest Task')}
+            accessibilityLabel={t('Latest Assignment')}
           >
             <View
               style={[
@@ -442,10 +462,11 @@ export const HomeScreen: React.FC = () => {
             </View>
             <View style={[styles.latestTaskBody, { marginLeft: s(26) }]}>
               <Text allowFontScaling={false} style={[styles.cardTitle, { fontSize: fs(23.5), lineHeight: fs(30) }]}>
-                {t('Latest Task')}
+                {t('Latest Assignment')}
               </Text>
               <Text allowFontScaling={false} numberOfLines={1} style={[styles.latestTaskText, { fontSize: fs(19.5), lineHeight: fs(25) }]}>
-                {latestTask.title}
+                {`${latestAssignment.case?.caseId ?? t('Case')}  •  ${t(ROLE_LABEL[latestAssignment.role] ?? latestAssignment.role)}`}
+                {latestAssignment.status === 'ASSIGNED' ? `  •  ${t('New')}` : ''}
               </Text>
               <View style={styles.latestTaskMeta}>
                 <Svg width={s(20)} height={s(20)} viewBox="0 0 24 24" fill="none">
@@ -455,7 +476,7 @@ export const HomeScreen: React.FC = () => {
                   <Line x1="16" y1="2.5" x2="16" y2="6.5" stroke="#1E56A0" strokeWidth={2} strokeLinecap="round" />
                 </Svg>
                 <Text allowFontScaling={false} style={[styles.latestTaskMetaText, { fontSize: fs(18), marginLeft: s(8) }]}>
-                  {`${formatDate(latestTask.dueAt)}  |  ${formatTime(latestTask.dueAt)}`}
+                  {Number.isNaN(latestAt) ? '-' : `${formatDate(latestAt)}  |  ${formatTime(latestAt)}`}
                 </Text>
               </View>
             </View>

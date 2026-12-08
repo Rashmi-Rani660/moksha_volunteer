@@ -140,7 +140,7 @@ export const AssignmentDetailScreen: React.FC = () => {
       onBack={() => navigation.goBack()}
       title={t('Assignment Details')}
       subtitle={detail?.case?.caseId ?? ''}
-      active="profile">
+      active="tasks">
       {loading ? (
         <ActivityIndicator color={BLUE} style={{ marginTop: s(40) }} />
       ) : error || !detail || !a || !meta ? (

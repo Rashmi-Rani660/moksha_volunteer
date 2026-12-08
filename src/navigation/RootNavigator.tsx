@@ -37,6 +37,9 @@ function pushStartState(data: Record<string, string>): InitialState {
   if (data.taskId) {
     return { index: 1, routes: [{ name: 'Home' }, { name: 'TaskDetails', params: { taskId: String(data.taskId) } }] };
   }
+  if (data.caseId || data.category === 'tasks') {
+    return { index: 1, routes: [{ name: 'Home' }, { name: 'Assignments' }] };
+  }
   return { index: 1, routes: [{ name: 'Home' }, { name: 'Notifications' }] };
 }
 

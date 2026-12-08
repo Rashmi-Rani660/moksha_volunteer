@@ -1480,4 +1480,6 @@ export const HI: Record<string, string> = {
   'Pause': 'रोकें',
   'Recording position': 'रिकॉर्डिंग की जगह',
   'Recorded': 'रिकॉर्ड हुई',
+  'Latest Assignment': 'नवीनतम असाइनमेंट',
+  'Could not load assignments.': 'असाइनमेंट लोड नहीं हो सके।',
 };

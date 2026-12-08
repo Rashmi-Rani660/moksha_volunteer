@@ -22,7 +22,6 @@ import {
 } from '../FamilyIcons';
 
 import { WalletIcon } from '../../profile/SettingsIcons';
-import { CallHistoryIcon } from '../../calling/CallIcons';
 
 const NAVY = '#082855';
 const BODY = '#3C4F6B';
@@ -44,7 +43,6 @@ const TILES: Tile[] = [
   { id: 'contacts', title: 'Contacts', subtitle: 'Staff & volunteers' },
   { id: 'messages', title: 'Messages', subtitle: 'Chat with staff & volunteers' },
   { id: 'calls', title: 'Call History', subtitle: 'Past calls & updates' },
-  { id: 'teamcalls', title: 'Audio Calls', subtitle: 'App calls with staff & volunteers' },
   { id: 'documents', title: 'Documents', subtitle: 'Shared files and my uploads' },
   { id: 'live', title: 'Live Event', subtitle: 'Show the service live to the family' },
   { id: 'expenses', title: 'Account Section', subtitle: 'Sewa and individual expenses' },
@@ -77,8 +75,6 @@ export const FamilySupportScreen: React.FC = () => {
         return <MessageIcon size={size} color={color} />;
       case 'calls':
         return <PhoneIcon size={size} color={color} />;
-      case 'teamcalls':
-        return <CallHistoryIcon size={size} color={color} />;
       case 'live':
         return <LiveIcon size={size} color={color} />;
       case 'expenses':
@@ -97,17 +93,13 @@ export const FamilySupportScreen: React.FC = () => {
   };
 
   const onTile = (tile: Tile) => {
-    // Contacts, Messages and Audio Calls are the whole team's, not one case's: they open without a Case ID.
+    // Contacts and Messages are the whole team's, not one case's: they open without a Case ID.
     if (tile.id === 'contacts') {
       navigation.navigate('FamilyContacts');
       return;
     }
     if (tile.id === 'messages') {
       navigation.navigate('Messages');
-      return;
-    }
-    if (tile.id === 'teamcalls') {
-      navigation.navigate('TeamCallHistory');
       return;
     }
     if (!hasCase) {
@@ -189,7 +181,7 @@ export const FamilySupportScreen: React.FC = () => {
                   paddingHorizontal: s(12),
                 },
                 tile.highlight && styles.tileHighlight,
-                !hasCase && tile.id !== 'contacts' && tile.id !== 'messages' && tile.id !== 'teamcalls' && styles.tileLocked,
+                !hasCase && tile.id !== 'contacts' && tile.id !== 'messages' && styles.tileLocked,
               ]}
             >
               {/* Icon on the left, text on the right */}
