@@ -14,7 +14,7 @@ import {
   ChevronRightIcon,
   RefreshIcon,
 } from '../../tasks/components/TaskIcons';
-import { useAssignments, useRefreshAssignmentsOnFocus } from '../../volunteer/assignmentsStore';
+import { useTaskViews } from '../../tasks/progress/store';
 import {
   BriefcaseIcon,
   BuildingIcon,
@@ -54,7 +54,7 @@ const INFO_ROWS: MenuRow[] = [
   { key: 'personal', title: 'Personal Information', subtitle: 'View your basic details', icon: size => <PersonIcon size={size} color={BLUE} />, iconBackground: '#DDE8FA' },
   { key: 'role', title: 'Department & Role', subtitle: 'Your department and designation', icon: size => <BriefcaseIcon size={size} color="#B8760A" />, iconBackground: '#FBEBC4' },
   { key: 'volunteer', title: 'Volunteer Profile', subtitle: 'Availability, address and preferences', icon: size => <PersonIcon size={size} color="#1B7F3B" />, iconBackground: '#D7EFDD' },
-  { key: 'assignments', title: 'My Assignments', subtitle: 'Cases assigned to you by the office', icon: size => <ClipboardCheckIcon size={size} color={BLUE} />, iconBackground: '#DDE8FA' },
+  { key: 'tasks', title: 'My Tasks', subtitle: 'Case tasks assigned to you by the office', icon: size => <ClipboardCheckIcon size={size} color={BLUE} />, iconBackground: '#DDE8FA' },
 ];
 
 const LANGUAGE_OPTIONS: Array<{ code: AppLanguage; label: string; a11y: string }> = [
@@ -78,18 +78,16 @@ export const ProfileScreen: React.FC = () => {
   const { t } = useT();
   const { enabled, toggle } = useBackgroundMusic();
   const { language, setLanguage } = useLanguage();
-  // The volunteer's numbers come from their case assignments (staff tasks are not theirs).
-  const { items: assignments } = useAssignments();
-  useRefreshAssignmentsOnFocus();
+  const tasks = useTaskViews();
 
   const stats = useMemo(
     () => [
-      { key: 'total', label: 'Total Assignments', value: assignments.length, icon: (size: number) => <ClipboardCheckIcon size={size} color={BLUE} />, bg: '#DDE8FA' },
-      { key: 'done', label: 'Completed', value: assignments.filter(x => x.status === 'COMPLETED').length, icon: (size: number) => <CheckCircleIcon size={size} color="#1B7F3B" />, bg: '#D7EFDD' },
-      { key: 'progress', label: 'Accepted', value: assignments.filter(x => x.status === 'ACCEPTED').length, icon: (size: number) => <RefreshIcon size={size} color="#E8801C" />, bg: '#FDE6CF' },
-      { key: 'new', label: 'Awaiting Reply', value: assignments.filter(x => x.status === 'ASSIGNED').length, icon: (size: number) => <AlertCircleIcon size={size} color={RED} />, bg: '#FBDADA' },
+      { key: 'total', label: 'Total Tasks', value: tasks.length, icon: (size: number) => <ClipboardCheckIcon size={size} color={BLUE} />, bg: '#DDE8FA' },
+      { key: 'done', label: 'Completed', value: tasks.filter(x => x.status === 'completed').length, icon: (size: number) => <CheckCircleIcon size={size} color="#1B7F3B" />, bg: '#D7EFDD' },
+      { key: 'progress', label: 'In Progress', value: tasks.filter(x => x.status === 'in_progress').length, icon: (size: number) => <RefreshIcon size={size} color="#E8801C" />, bg: '#FDE6CF' },
+      { key: 'overdue', label: 'Overdue', value: tasks.filter(x => x.status === 'overdue').length, icon: (size: number) => <AlertCircleIcon size={size} color={RED} />, bg: '#FBDADA' },
     ],
-    [assignments],
+    [tasks],
   );
 
   const handleRowPress = (row: MenuRow) => {
@@ -113,8 +111,8 @@ export const ProfileScreen: React.FC = () => {
       navigation.navigate('VolunteerProfile');
       return;
     }
-    if (row.key === 'assignments') {
-      navigation.navigate('Assignments');
+    if (row.key === 'tasks') {
+      navigation.navigate('Tasks');
       return;
     }
     if (row.key === 'settings') {

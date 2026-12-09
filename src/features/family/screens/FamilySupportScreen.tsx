@@ -12,7 +12,6 @@ import {
 } from '../../tasks/components/TaskIcons';
 import { ClipboardCheckIcon, PhoneIcon } from '../../profile/ProfileIcons';
 import { CallHistoryIcon } from '../../calling/CallIcons';
-import { useAssignments, useRefreshAssignmentsOnFocus } from '../../volunteer/assignmentsStore';
 import { useFamilyCases, useRefreshFamilyCasesOnFocus } from '../store';
 import { CaseSelector } from '../components/CaseSelector';
 import {
@@ -39,9 +38,9 @@ interface Tile {
   highlight?: boolean;
 }
 
-// Same cards as the staff app's Staff Support; "Assignment" stands where staff have "Tasks".
+// Same cards as the staff app's Staff Support (family-facing Call History and Live Event left out).
 const TILES: Tile[] = [
-  { id: 'assignment', title: 'Assignment', subtitle: 'Your role and work on this case' },
+  { id: 'tasks', title: 'Tasks', subtitle: 'Complete and submit this case’s tasks' },
   { id: 'contacts', title: 'Contacts', subtitle: 'Staff & volunteers' },
   { id: 'messages', title: 'Messages', subtitle: 'Chat with staff & volunteers' },
   { id: 'teamcalls', title: 'Audio Calls', subtitle: 'App calls with staff & volunteers' },
@@ -61,8 +60,6 @@ export const FamilySupportScreen: React.FC = () => {
   const hasCase = caseIndex !== null;
   const cases = useFamilyCases();
   useRefreshFamilyCasesOnFocus();
-  const { items: assignments } = useAssignments();
-  useRefreshAssignmentsOnFocus();
   // Real width of the content area, so the grid fits phones and tablets alike.
   const [boxWidth, setBoxWidth] = useState(Math.min(screenWidth, MAX_CONTENT_WIDTH));
   const compact = boxWidth < COMPACT_WIDTH;
@@ -80,7 +77,7 @@ export const FamilySupportScreen: React.FC = () => {
         return <WalletIcon size={size} color={color} />;
       case 'teamcalls':
         return <CallHistoryIcon size={size} color={color} />;
-      case 'assignment':
+      case 'tasks':
         return <ClipboardCheckIcon size={size} color={color} />;
       default:
         return <FileTextIcon size={size} color={color} />;
@@ -99,16 +96,9 @@ export const FamilySupportScreen: React.FC = () => {
       setPromptOpen(true);
       return;
     }
-    if (tile.id === 'assignment') {
-      // The volunteer's own assignment on this case (the newest, if the office assigned it again).
-      const mine = assignments
-        .filter(item => item.caseId === current.id)
-        .sort((x, y) => new Date(y.createdAt).getTime() - new Date(x.createdAt).getTime())[0];
-      if (mine) {
-        navigation.navigate('AssignmentDetail', { assignmentId: mine._id });
-      } else {
-        navigation.navigate('Assignments');
-      }
+    if (tile.id === 'tasks') {
+      // This case's tasks only (the list filters by the case's id).
+      navigation.navigate('Tasks', { caseId: current.id });
       return;
     }
     if (tile.id === 'contacts') {

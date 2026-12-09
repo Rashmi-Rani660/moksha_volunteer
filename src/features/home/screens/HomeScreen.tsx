@@ -21,8 +21,7 @@ import { useDesignScale } from '../../../theme/responsive';
 import { useT } from '../../../i18n';
 import { typography } from '../../../theme/typography';
 import { SocialIcon, SocialKey } from '../components/SocialIcons';
-import { openAssignments, useAssignments, useRefreshAssignmentsOnFocus } from '../../volunteer/assignmentsStore';
-import { ROLE_LABEL } from '../../volunteer/screens/AssignmentsScreen';
+import { useRefreshTasksOnFocus, useTaskViews } from '../../tasks/progress/store';
 import { formatDate, formatTime } from '../../tasks/data';
 import { useTeamConversations } from '../../messages/teamChat';
 import {
@@ -40,8 +39,8 @@ interface QuickAction {
 }
 
 const QUICK_ACTIONS: QuickAction[] = [
-  // A volunteer's work: the cases the office assigned them (tasks are for staff only)
-  { id: 'assignments', title: 'My Assignments', icon: 'tasks' },
+  // A volunteer's work: the case tasks the office assigned them, same flow as the staff app
+  { id: 'tasks', title: 'My Tasks', icon: 'tasks' },
   { id: 'family', title: 'Staff Support', icon: 'family' },
   // Team chat and the staff / volunteer list, here for now (they open without a case).
   { id: 'messages', title: 'Messages', icon: 'messages' },
@@ -88,13 +87,12 @@ export const HomeScreen: React.FC = () => {
   const tabBarHeight = useTabBarHeight();
 
   // Numbers on the screen are calculated, never typed in.
-  const { items: assignments } = useAssignments();
-  useRefreshAssignmentsOnFocus();
-  const open = openAssignments(assignments);
-  // New ones waiting for the volunteer's Accept / Decline
-  const waiting = open.filter(a => a.status === 'ASSIGNED').length;
-  const latestAssignment = open[0];
-  const latestAt = latestAssignment ? new Date(latestAssignment.case?.scheduledAt ?? latestAssignment.createdAt).getTime() : NaN;
+  const taskViews = useTaskViews();
+  useRefreshTasksOnFocus();
+  const openTasks = taskViews
+    .filter(task => task.status !== 'completed')
+    .sort((a, b) => a.dueAt - b.dueAt);
+  const latestTask = openTasks[0];
 
   const unreadCount = useUnreadCount();
   const [latestAlert, setLatestAlert] = useState<ApiNotificationItem | null>(null);
@@ -119,11 +117,11 @@ export const HomeScreen: React.FC = () => {
   );
 
   const unreadMessages = useTeamConversations().reduce((sum, item) => sum + item.unread, 0);
-  const tileBadges: Record<string, number> = { assignments: waiting, notifications: unreadCount, messages: unreadMessages };
+  const tileBadges: Record<string, number> = { tasks: openTasks.length, notifications: unreadCount, messages: unreadMessages };
 
   const handleTilePress = (action: QuickAction) => {
-    if (action.id === 'assignments') {
-      navigation.navigate('Assignments');
+    if (action.id === 'tasks') {
+      navigation.navigate('Tasks');
       return;
     }
     if (action.id === 'family') {
@@ -157,8 +155,8 @@ export const HomeScreen: React.FC = () => {
   };
 
   const handleLatestTaskPress = () => {
-    if (latestAssignment) {
-      navigation.navigate('AssignmentDetail', { assignmentId: latestAssignment._id });
+    if (latestTask) {
+      navigation.navigate('TaskDetails', { taskId: latestTask.id });
     }
   };
 
@@ -419,7 +417,7 @@ export const HomeScreen: React.FC = () => {
                       style={[
                         styles.tileTitle,
                         {
-                          // Long titles ("My Assignments") step down, then shrink to fit: never cut or wrapped.
+                          // Long titles ("Staff Support") step down, then shrink to fit: never cut or wrapped.
                           fontSize: fs(t(action.title).length > 12 ? 19 : 22),
                           lineHeight: fs(28),
                           paddingHorizontal: s(24),
@@ -438,8 +436,8 @@ export const HomeScreen: React.FC = () => {
             })}
           </View>
 
-          {/* Latest Assignment Card: the one to answer / do next */}
-          {latestAssignment ? (
+          {/* Latest Task Card: the one to answer / do next */}
+          {latestTask ? (
           <TouchableOpacity
             activeOpacity={0.88}
             onPress={handleLatestTaskPress}
@@ -448,7 +446,7 @@ export const HomeScreen: React.FC = () => {
               { marginTop: s(2), borderRadius: s(16), paddingHorizontal: s(16), paddingVertical: s(12), minHeight: s(108) },
             ]}
             accessibilityRole="button"
-            accessibilityLabel={t('Latest Assignment')}
+            accessibilityLabel={t('Latest Task')}
           >
             <View
               style={[
@@ -460,11 +458,10 @@ export const HomeScreen: React.FC = () => {
             </View>
             <View style={[styles.latestTaskBody, { marginLeft: s(22), marginRight: s(10) }]}>
               <Text allowFontScaling={false} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={[styles.cardTitle, { fontSize: fs(23.5), lineHeight: fs(30) }]}>
-                {t('Latest Assignment')}
+                {t('Latest Task')}
               </Text>
               <Text allowFontScaling={false} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={[styles.latestTaskText, { fontSize: fs(19.5), lineHeight: fs(25) }]}>
-                {`${latestAssignment.case?.caseId ?? t('Case')}  •  ${t(ROLE_LABEL[latestAssignment.role] ?? latestAssignment.role)}`}
-                {latestAssignment.status === 'ASSIGNED' ? `  •  ${t('New')}` : ''}
+                {latestTask.title}
               </Text>
               <View style={styles.latestTaskMeta}>
                 <Svg width={s(20)} height={s(20)} viewBox="0 0 24 24" fill="none">
@@ -474,7 +471,7 @@ export const HomeScreen: React.FC = () => {
                   <Line x1="16" y1="2.5" x2="16" y2="6.5" stroke="#1E56A0" strokeWidth={2} strokeLinecap="round" />
                 </Svg>
                 <Text allowFontScaling={false} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={[styles.latestTaskMetaText, { fontSize: fs(18), marginLeft: s(8), flexShrink: 1 }]}>
-                  {Number.isNaN(latestAt) ? '-' : `${formatDate(latestAt)}  |  ${formatTime(latestAt)}`}
+                  {`${formatDate(latestTask.dueAt)}  |  ${formatTime(latestTask.dueAt)}`}
                 </Text>
               </View>
             </View>

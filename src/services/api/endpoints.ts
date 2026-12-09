@@ -35,10 +35,6 @@ export const ENDPOINTS = {
     /** GET / PATCH: the volunteer's own record (city, address, skills, preferences, availability). */
     ME: '/volunteers/me',
     AVAILABILITY: '/volunteers/me/availability',
-    ASSIGNMENTS: '/volunteers/me/assignments',
-    ASSIGNMENT: (id: string) => `/volunteers/me/assignments/${encodeURIComponent(id)}`,
-    ASSIGNMENT_DOCUMENTS: (id: string) => `/volunteers/me/assignments/${encodeURIComponent(id)}/documents`,
-    ASSIGNMENT_RESPOND: (id: string) => `/volunteers/me/assignments/${encodeURIComponent(id)}/respond`,
   },
   SERVICES: {
     LIST: '/services',
@@ -47,7 +43,6 @@ export const ENDPOINTS = {
   TASKS: {
     MY_TASKS: '/tasks/my-tasks',
     DETAIL: (id: string) => `/tasks/${id}`,
-    RESPOND: (id: string) => `/tasks/${id}/respond`,
     UPDATE_STATUS: (id: string) => `/tasks/${id}/status`,
     UPDATE_STEP: (id: string) => `/tasks/${id}/step`,
     EVIDENCE: (id: string) => `/tasks/${id}/evidence`,

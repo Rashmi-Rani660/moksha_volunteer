@@ -14,8 +14,7 @@ export type TabKey = 'home' | 'tasks' | 'schedule' | 'notifications' | 'profile'
 
 export const TAB_LABELS: Record<TabKey, string> = {
   home: 'Home',
-  // A volunteer's work is assignments (the key stays 'tasks')
-  tasks: 'Assignments',
+  tasks: 'Tasks',
   schedule: 'Schedule',
   notifications: 'Notifications',
   profile: 'Profile',
@@ -47,7 +46,7 @@ export const useTabNavigation = (active: TabKey, onActivePress?: () => void) => 
       if (key === 'home') {
         navigation.popTo('Home');
       } else if (key === 'tasks') {
-        navigation.navigate('Assignments');
+        navigation.navigate('Tasks');
       } else if (key === 'notifications') {
         navigation.navigate('Notifications');
       } else if (key === 'schedule') {
@@ -178,9 +177,6 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({ active, onActiveTabP
             <Text
               allowFontScaling={false}
               numberOfLines={1}
-              // "Assignments" is longer than the staff app's "Tasks": shrink it to fit a narrow tab
-              adjustsFontSizeToFit
-              minimumFontScale={0.75}
               style={[
                 styles.tabLabel,
                 { fontSize: fs(18.5), lineHeight: fs(24), marginTop: s(2), color },

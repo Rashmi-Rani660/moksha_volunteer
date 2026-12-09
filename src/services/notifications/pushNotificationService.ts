@@ -165,9 +165,8 @@ class PushNotificationService {
         navigationRef.navigate('Notifications', { openId: data.id ? String(data.id) : undefined });
       } else if (data.taskId) {
         navigationRef.navigate('TaskDetails', { taskId: String(data.taskId) });
-      } else if (data.caseId || data.category === 'tasks') {
-        // New sewa assignment / assignment withdrawn: the volunteer's assignments
-        navigationRef.navigate('Assignments');
+      } else if (data.caseId) {
+        navigationRef.navigate('Tasks', { caseId: String(data.caseId) });
       } else {
         navigationRef.navigate('Notifications');
       }

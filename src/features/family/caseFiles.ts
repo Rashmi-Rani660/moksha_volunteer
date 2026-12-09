@@ -38,7 +38,7 @@ export const refreshCaseFiles = async (): Promise<void> => {
   }
 };
 
-// Reload when the set of cases changes (login, a new assignment), when the app comes back, and on logout.
+// Reload when the set of cases changes (login, a newly assigned task), when the app comes back, and on logout.
 let lastCaseIds = '';
 onFamilyCasesChange(() => {
   const ids = getFamilyCases()

@@ -21,8 +21,6 @@ export type RootStackParamList = {
   PersonalInfo: undefined;
   DepartmentRole: undefined;
   VolunteerProfile: undefined;
-  Assignments: undefined;
-  AssignmentDetail: { assignmentId: string };
   Messages: { caseId?: string } | undefined;
   FamilySupport: undefined;
   FamilyContacts: { caseId?: string } | undefined;

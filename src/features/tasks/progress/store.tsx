@@ -16,7 +16,6 @@ import { apiClient } from '../../../services/api/apiClient';
 import { refreshCaseFiles } from '../../family/caseFiles';
 import {
   fetchMyTasks,
-  respondToTask,
   updateTaskStep,
   deleteEvidence,
   uploadFileEvidence,
@@ -284,9 +283,6 @@ interface Store {
 
 const Ctx = createContext<Store | null>(null);
 
-/** Off in the volunteer app — see loadTasks. */
-const STAFF_TASKS_ENABLED = false;
-
 export const TaskProgressProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [loadingTasks, setLoadingTasks] = useState(true);
@@ -295,15 +291,6 @@ export const TaskProgressProvider: React.FC<{ children: React.ReactNode }> = ({ 
   const apiTasksRef = useRef<ApiTask[]>([]);
 
   const loadTasks = useCallback(async (silent = false) => {
-    // Tasks are the staff app's work list: the backend only gives them to staff (a volunteer gets
-    // 403), so this app never asks. A volunteer's work is their case assignments (assignmentsStore).
-    if (!STAFF_TASKS_ENABLED) {
-      apiTasksRef.current = [];
-      setTasks([]);
-      setErrorTasks(null);
-      setLoadingTasks(false);
-      return;
-    }
     try {
       if (!silent) {
         setLoadingTasks(true);
@@ -496,8 +483,9 @@ export const useTaskProgress = (taskId: string) => {
     },
     start: () => {
       if (state && state.statuses.every(status => status === 'pending')) {
-        // Accepting on the backend moves the task to "in progress" and opens step 1.
-        respondToTask(taskId, 'ACCEPT').catch(() => {});
+        // No Accept / Decline in the volunteer app: the office decides who does the task, and
+        // starting step 1 on the backend moves the task to "in progress".
+        updateTaskStep(taskId, 0, 'in_progress').catch(() => {});
       }
       update(s => {
         if (s.statuses.some(status => status !== 'pending')) return s;
@@ -540,11 +528,6 @@ export const useTaskProgress = (taskId: string) => {
           checks: checks ? { ...s.checks, ...checks } : s.checks,
         };
       });
-    },
-    /** Declines the assignment on the backend; the task then leaves this volunteer's list. */
-    decline: async (reason: string) => {
-      await respondToTask(taskId, 'DECLINE', reason);
-      await reloadTasks();
     },
     /** First submission or resubmission — calls the live backend. */
     submit: async (rating?: number, feedback?: string, remarks?: string) => {
@@ -590,7 +573,7 @@ export const useTasksLoadingState = () => {
   return { loading: store.loadingTasks, error: store.errorTasks, reload: store.reloadTasks };
 };
 
-/** Quietly re-fetches the tasks every time the screen comes into view, so new assignments show up at once. */
+/** Quietly re-fetches the tasks every time the screen comes into view, so newly assigned tasks show up at once. */
 export const useRefreshTasksOnFocus = () => {
   const store = useContext(Ctx);
   const refresh = store?.refreshTasks;

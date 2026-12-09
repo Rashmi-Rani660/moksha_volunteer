@@ -132,22 +132,6 @@ export async function fetchTaskDetail(taskId: string): Promise<ApiTask> {
 }
 
 /**
- * PATCH /tasks/:id/respond
- * Accept or decline a task.
- */
-export async function respondToTask(
-  taskId: string,
-  action: 'ACCEPT' | 'DECLINE',
-  reason?: string,
-): Promise<ApiTask> {
-  const response = await apiClient.patch<ApiTask>(
-    ENDPOINTS.TASKS.RESPOND(taskId),
-    { action, reason },
-  );
-  return response.data;
-}
-
-/**
  * PATCH /tasks/:id/step
  * Update a step's status, fields, and ritual checklist.
  */

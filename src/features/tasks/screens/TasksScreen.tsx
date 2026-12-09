@@ -269,7 +269,7 @@ export const TasksScreen: React.FC = () => {
               <TextInput
                 value={query}
                 onChangeText={setQuery}
-                placeholder={t('Search by name, Volunteer ID, location...')}
+                placeholder={t('Search by name, Case ID, location...')}
                 placeholderTextColor="#4A607A"
                 returnKeyType="search"
                 onSubmitEditing={Keyboard.dismiss}

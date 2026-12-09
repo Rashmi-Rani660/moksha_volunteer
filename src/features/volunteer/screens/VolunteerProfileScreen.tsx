@@ -7,6 +7,7 @@ import { useDesignScale } from '../../../theme/responsive';
 import { useT } from '../../../i18n';
 import { typography } from '../../../theme/typography';
 import { authService } from '../../auth/services/authService';
+import { useTaskViews } from '../../tasks/progress/store';
 import {
   ApiVolunteerProfile,
   AVAILABILITY_OPTIONS,
@@ -36,6 +37,7 @@ export const VolunteerProfileScreen: React.FC = () => {
   const navigation = useNavigation<NavigationProp<'VolunteerProfile'>>();
   const { s, fst: fs } = useDesignScale();
   const { t } = useT();
+  const tasks = useTaskViews();
 
   const [profile, setProfile] = useState<ApiVolunteerProfile | null>(null);
   const [loading, setLoading] = useState(true);
@@ -254,7 +256,7 @@ export const VolunteerProfileScreen: React.FC = () => {
             <View style={[styles.row, { marginTop: s(14) }]}>
               <Stat label="Volunteer Code" value={profile.code || '-'} s={s} fs={fs} t={t} />
               <Stat label="Status" value={profile.status || '-'} s={s} fs={fs} t={t} />
-              <Stat label="Assignments" value={String(profile.totalAssignments ?? 0)} s={s} fs={fs} t={t} />
+              <Stat label="Tasks" value={String(tasks.length)} s={s} fs={fs} t={t} />
             </View>
           </View>
 

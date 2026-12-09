@@ -149,28 +149,7 @@ export const TaskDetailsScreen: React.FC = () => {
 
   const goBack = () => navigation.goBack();
 
-  // A task can only be declined before any work has started on it.
-  const canDecline =
-    !!task &&
-    status === 'pending' &&
-    !progress.state?.submitted &&
-    (progress.state?.statuses.every(step => step === 'pending') ?? true);
-
-  const askDecline = () => {
-    const reasons = ['Not available at that time', 'Vehicle / transport problem', 'Out of station'];
-    const decline = async (reason: string) => {
-      try {
-        await progress.decline(reason);
-        navigation.goBack();
-      } catch (err: any) {
-        Alert.alert(t('Could not decline'), err?.message ?? t('Please check your connection and try again.'));
-      }
-    };
-    Alert.alert(t('Decline task'), t('Why are you declining this task?'), [
-      ...reasons.map(reason => ({ text: t(reason), onPress: () => decline(reason) })),
-      { text: t('Cancel'), style: 'cancel' as const },
-    ]);
-  };
+  // No Accept / Decline here: a task the office assigned is the volunteer's to complete and submit.
 
   if (!task) {
     return (
@@ -1082,22 +1061,6 @@ export const TaskDetailsScreen: React.FC = () => {
             },
           ]}
         >
-          {canDecline && (
-            <TouchableOpacity
-              activeOpacity={0.85}
-              onPress={askDecline}
-              accessibilityRole="button"
-              style={[
-                styles.actionButton,
-                styles.actionDecline,
-                { flex: 0.7, minHeight: s(60), borderRadius: s(12), paddingHorizontal: s(8) },
-              ]}
-            >
-              <Text allowFontScaling={false} style={[styles.actionText, { fontSize: fs(20), color: '#D32F2F' }]}>
-                {t('Decline')}
-              </Text>
-            </TouchableOpacity>
-          )}
           <TouchableOpacity
             activeOpacity={0.85}
             onPress={() =>
@@ -1507,11 +1470,6 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     borderWidth: 1.5,
     borderColor: BLUE,
-  },
-  actionDecline: {
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1.5,
-    borderColor: '#D32F2F',
   },
   actionFilled: {
     backgroundColor: TITLE_NAVY,
