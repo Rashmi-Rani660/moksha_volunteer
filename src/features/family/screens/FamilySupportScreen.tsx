@@ -8,17 +8,17 @@ import { useT } from '../../../i18n';
 import { typography } from '../../../theme/typography';
 import {
   FileTextIcon,
-  ListIcon,
   MessageIcon,
 } from '../../tasks/components/TaskIcons';
-import { PhoneIcon } from '../../profile/ProfileIcons';
-import { useFamilyCases } from '../store';
+import { ClipboardCheckIcon, PhoneIcon } from '../../profile/ProfileIcons';
+import { CallHistoryIcon } from '../../calling/CallIcons';
+import { useAssignments, useRefreshAssignmentsOnFocus } from '../../volunteer/assignmentsStore';
+import { useFamilyCases, useRefreshFamilyCasesOnFocus } from '../store';
 import { CaseSelector } from '../components/CaseSelector';
 import {
   CaseIcon,
   FamilyIcon,
   HeadsetIcon,
-  LiveIcon,
 } from '../FamilyIcons';
 
 import { WalletIcon } from '../../profile/SettingsIcons';
@@ -39,14 +39,14 @@ interface Tile {
   highlight?: boolean;
 }
 
+// Same cards as the staff app's Staff Support; "Assignment" stands where staff have "Tasks".
 const TILES: Tile[] = [
+  { id: 'assignment', title: 'Assignment', subtitle: 'Your role and work on this case' },
   { id: 'contacts', title: 'Contacts', subtitle: 'Staff & volunteers' },
   { id: 'messages', title: 'Messages', subtitle: 'Chat with staff & volunteers' },
-  { id: 'calls', title: 'Call History', subtitle: 'Past calls & updates' },
+  { id: 'teamcalls', title: 'Audio Calls', subtitle: 'App calls with staff & volunteers' },
   { id: 'documents', title: 'Documents', subtitle: 'Shared files and my uploads' },
-  { id: 'live', title: 'Live Event', subtitle: 'Show the service live to the family' },
   { id: 'expenses', title: 'Account Section', subtitle: 'Sewa and individual expenses' },
-  { id: 'tasks', title: 'Tasks', subtitle: 'Complete and submit this case’s tasks' },
 ];
 
 export const FamilySupportScreen: React.FC = () => {
@@ -60,6 +60,9 @@ export const FamilySupportScreen: React.FC = () => {
   const [promptOpen, setPromptOpen] = useState(false);
   const hasCase = caseIndex !== null;
   const cases = useFamilyCases();
+  useRefreshFamilyCasesOnFocus();
+  const { items: assignments } = useAssignments();
+  useRefreshAssignmentsOnFocus();
   // Real width of the content area, so the grid fits phones and tablets alike.
   const [boxWidth, setBoxWidth] = useState(Math.min(screenWidth, MAX_CONTENT_WIDTH));
   const compact = boxWidth < COMPACT_WIDTH;
@@ -73,14 +76,12 @@ export const FamilySupportScreen: React.FC = () => {
         return <FamilyIcon size={size} color={color} />;
       case 'messages':
         return <MessageIcon size={size} color={color} />;
-      case 'calls':
-        return <PhoneIcon size={size} color={color} />;
-      case 'live':
-        return <LiveIcon size={size} color={color} />;
       case 'expenses':
         return <WalletIcon size={size} color={color} />;
-      case 'tasks':
-        return <ListIcon size={size} color={color} />;
+      case 'teamcalls':
+        return <CallHistoryIcon size={size} color={color} />;
+      case 'assignment':
+        return <ClipboardCheckIcon size={size} color={color} />;
       default:
         return <FileTextIcon size={size} color={color} />;
     }
@@ -93,7 +94,23 @@ export const FamilySupportScreen: React.FC = () => {
   };
 
   const onTile = (tile: Tile) => {
-    // Contacts and Messages are the whole team's, not one case's: they open without a Case ID.
+    // As on the staff app, every card needs a Case ID chosen first.
+    if (!hasCase) {
+      setPromptOpen(true);
+      return;
+    }
+    if (tile.id === 'assignment') {
+      // The volunteer's own assignment on this case (the newest, if the office assigned it again).
+      const mine = assignments
+        .filter(item => item.caseId === current.id)
+        .sort((x, y) => new Date(y.createdAt).getTime() - new Date(x.createdAt).getTime())[0];
+      if (mine) {
+        navigation.navigate('AssignmentDetail', { assignmentId: mine._id });
+      } else {
+        navigation.navigate('Assignments');
+      }
+      return;
+    }
     if (tile.id === 'contacts') {
       navigation.navigate('FamilyContacts');
       return;
@@ -102,24 +119,12 @@ export const FamilySupportScreen: React.FC = () => {
       navigation.navigate('Messages');
       return;
     }
-    if (!hasCase) {
-      setPromptOpen(true);
-      return;
-    }
-    if (tile.id === 'calls') {
-      navigation.navigate('CallHistory', { caseId: current.id });
+    if (tile.id === 'teamcalls') {
+      navigation.navigate('TeamCallHistory');
       return;
     }
     if (tile.id === 'documents') {
       navigation.navigate('SharedDocuments', { caseId: current.id });
-      return;
-    }
-    if (tile.id === 'live') {
-      navigation.navigate('LiveStream', { caseId: current.id });
-      return;
-    }
-    if (tile.id === 'tasks') {
-      navigation.navigate('Tasks', { caseId: current.id });
       return;
     }
     if (tile.id === 'expenses') {
@@ -181,7 +186,7 @@ export const FamilySupportScreen: React.FC = () => {
                   paddingHorizontal: s(12),
                 },
                 tile.highlight && styles.tileHighlight,
-                !hasCase && tile.id !== 'contacts' && tile.id !== 'messages' && styles.tileLocked,
+                !hasCase && styles.tileLocked,
               ]}
             >
               {/* Icon on the left, text on the right */}

@@ -284,6 +284,9 @@ interface Store {
 
 const Ctx = createContext<Store | null>(null);
 
+/** Off in the volunteer app — see loadTasks. */
+const STAFF_TASKS_ENABLED = false;
+
 export const TaskProgressProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [loadingTasks, setLoadingTasks] = useState(true);
@@ -292,6 +295,15 @@ export const TaskProgressProvider: React.FC<{ children: React.ReactNode }> = ({ 
   const apiTasksRef = useRef<ApiTask[]>([]);
 
   const loadTasks = useCallback(async (silent = false) => {
+    // Tasks are the staff app's work list: the backend only gives them to staff (a volunteer gets
+    // 403), so this app never asks. A volunteer's work is their case assignments (assignmentsStore).
+    if (!STAFF_TASKS_ENABLED) {
+      apiTasksRef.current = [];
+      setTasks([]);
+      setErrorTasks(null);
+      setLoadingTasks(false);
+      return;
+    }
     try {
       if (!silent) {
         setLoadingTasks(true);

@@ -20,7 +20,9 @@ import {
   TaskKindIcon,
 } from '../../tasks/components/TaskIcons';
 import { formatDate, formatTime } from '../../tasks/data';
-import { useRefreshTasksOnFocus, useTaskViews } from '../../tasks/progress/store';
+import { useAssignments, useRefreshAssignmentsOnFocus } from '../../volunteer/assignmentsStore';
+import { ApiAssignment } from '../../volunteer/services/volunteerApiService';
+import { ROLE_LABEL } from '../../volunteer/screens/AssignmentsScreen';
 import {
   DOT_COLOR,
   MONTH_NAMES,
@@ -30,7 +32,6 @@ import {
   WEEKDAY_LONG,
   WEEKDAY_SHORT,
   sameDay,
-  toScheduleItem,
 } from '../data';
 
 const NAVY = '#082855';
@@ -38,13 +39,13 @@ const BLUE = '#1E56A0';
 const BODY = '#3C4F6B';
 const MUTED = '#7A8AA3';
 
-type FilterKey = 'all' | 'today' | 'upcoming' | 'overdue';
+type FilterKey = 'all' | 'today' | 'upcoming' | 'new';
 
 const FILTER_LABEL: Record<FilterKey, string> = {
-  all: 'All Tasks',
+  all: 'All',
   today: 'Today',
   upcoming: 'Upcoming',
-  overdue: 'Overdue',
+  new: 'New',
 };
 
 const startOfDay = (date: Date | number) => {
@@ -53,6 +54,26 @@ const startOfDay = (date: Date | number) => {
 };
 
 const addDays = (date: Date, days: number) => new Date(date.getFullYear(), date.getMonth(), date.getDate() + days);
+
+/** One case assignment as a schedule row: on the case's scheduled day (or the day it was assigned).
+ * Not answered yet = "Pending"; accepted = "Upcoming" for a later day, otherwise "Scheduled". */
+const assignmentToItem = (a: ApiAssignment, todayMs: number): ScheduleItem => {
+  const at = new Date(a.case?.scheduledAt ?? a.createdAt).getTime();
+  const status: ScheduleStatus =
+    a.status === 'ASSIGNED' ? 'pending' : startOfDay(at).getTime() > todayMs ? 'upcoming' : 'scheduled';
+  return {
+    id: a._id,
+    at,
+    title: 'Case Assignment',
+    caseId: a.case?.caseId ?? '-',
+    location: a.case?.city || '-',
+    person: `${ROLE_LABEL[a.role] ?? a.role} Volunteer`,
+    relation: '',
+    status,
+    deadlineAt: at,
+    kind: 'family',
+  };
+};
 
 const StatusIcon: React.FC<{ status: ScheduleStatus; size: number; color: string }> = ({ status, size, color }) => {
   switch (status) {
@@ -80,17 +101,20 @@ export const ScheduleScreen: React.FC = () => {
   const navigation = useNavigation<NavigationProp<'Schedule'>>();
   const { s, fst: fs } = useDesignScale();
   const { t } = useT();
-  const liveTasks = useTaskViews();
-  useRefreshTasksOnFocus();
+  const { items: assignments } = useAssignments();
+  useRefreshAssignmentsOnFocus();
 
-  // Real "today" and the volunteer's own assigned tasks from the backend; nothing is typed in.
+  // Real "today" and the volunteer's own case assignments from the backend; nothing is typed in.
   const today = useMemo(() => startOfDay(Date.now()), []);
   const [selected, setSelected] = useState<Date>(today);
   const [filter, setFilter] = useState<FilterKey>('all');
-  // Completed tasks are not shown on the phone any more (the admin still has them).
+  // Only open work: waiting for an answer or accepted (declined, withdrawn and completed drop off).
   const items: ScheduleItem[] = useMemo(
-    () => liveTasks.filter(task => task.status !== 'completed').map(task => toScheduleItem(task)),
-    [liveTasks],
+    () =>
+      assignments
+        .filter(a => a.status === 'ASSIGNED' || a.status === 'ACCEPTED')
+        .map(a => assignmentToItem(a, today.getTime())),
+    [assignments, today],
   );
 
   // The week strip runs Sunday to Saturday around the selected day.
@@ -107,15 +131,15 @@ export const ScheduleScreen: React.FC = () => {
       items.filter(item => startOfDay(item.at).getTime() > startOfDay(today).getTime() && !sameDay(item.at, selected)).sort(
         (a, b) => a.at - b.at,
       ),
-    [items, selected],
+    [items, selected, today],
   );
-  const overdueItems = useMemo(() => items.filter(item => item.status === 'overdue'), [items]);
+  const newItems = useMemo(() => items.filter(item => item.status === 'pending'), [items]);
 
   const counts: Record<FilterKey, number> = {
     all: items.length,
     today: dayItems.length,
     upcoming: items.filter(item => startOfDay(item.at).getTime() > startOfDay(today).getTime()).length,
-    overdue: overdueItems.length,
+    new: newItems.length,
   };
 
   const moveWeek = (weeks: number) => setSelected(addDays(selected, weeks * 7));
@@ -130,18 +154,13 @@ export const ScheduleScreen: React.FC = () => {
 
   const showDay = filter === 'all' || filter === 'today';
   const showUpcoming = filter === 'all' || filter === 'upcoming';
-  const showOverdue = filter === 'overdue';
+  const showNew = filter === 'new';
   const upcomingList = filter === 'upcoming' ? items.filter(item => startOfDay(item.at).getTime() > startOfDay(today).getTime()) : upcomingItems;
 
 
-  // A row opens the task it belongs to; the list is the fallback when no task matches.
+  // A row opens its assignment (accept / decline, case details).
   const handleItemPress = (item: ScheduleItem) => {
-    const task = liveTasks.find(entry => entry.id === item.id);
-    if (task) {
-      navigation.navigate('TaskDetails', { taskId: task.id });
-    } else {
-      navigation.navigate('Tasks');
-    }
+    navigation.navigate('AssignmentDetail', { assignmentId: item.id });
   };
 
   const renderCard = (item: ScheduleItem, byDate: boolean) => {
@@ -237,7 +256,7 @@ export const ScheduleScreen: React.FC = () => {
             </Text>
           </View>
           <Text allowFontScaling={false} style={[styles.deadlineLabel, { fontSize: fs(17), lineHeight: fs(22), marginTop: s(8) }]}>
-            {t('Deadline')}
+            {t('Date')}
           </Text>
           <Text allowFontScaling={false} style={[styles.deadlineValue, { fontSize: fs(18), lineHeight: fs(23) }]}>
             {formatDate(item.deadlineAt)}
@@ -352,7 +371,7 @@ export const ScheduleScreen: React.FC = () => {
       <View style={[styles.filterRow, { marginTop: s(14), columnGap: s(6) }]}>
         {(Object.keys(FILTER_LABEL) as FilterKey[]).map(key => {
           const on = filter === key;
-          const danger = key === 'overdue';
+          const danger = key === 'new';
           const textColor = on ? '#FFFFFF' : danger ? '#D32F2F' : NAVY;
           return (
             <TouchableOpacity
@@ -415,7 +434,7 @@ export const ScheduleScreen: React.FC = () => {
           )}
           {dayItems.length === 0 ? (
             <Text allowFontScaling={false} style={[styles.empty, { fontSize: fs(20), paddingVertical: s(30) }]}>
-              {t('No tasks scheduled for this day.')}
+              {t('No assignments on this day.')}
             </Text>
           ) : (
             dayItems.map(item => renderCard(item, false))
@@ -426,7 +445,7 @@ export const ScheduleScreen: React.FC = () => {
       {showUpcoming && upcomingList.length > 0 && (
         <>
           {renderHeading(
-            t('Upcoming Tasks'),
+            t('Upcoming Assignments'),
             filter === 'all' ? (
               <TouchableOpacity onPress={() => setFilter('upcoming')} accessibilityRole="button">
                 <Text allowFontScaling={false} style={[styles.viewAll, { fontSize: fs(21) }]}>
@@ -439,10 +458,10 @@ export const ScheduleScreen: React.FC = () => {
         </>
       )}
 
-      {showOverdue && (
+      {showNew && (
         <>
-          {renderHeading(t('Overdue Tasks'))}
-          {overdueItems.map(item => renderCard(item, true))}
+          {renderHeading(t('Waiting for your reply'))}
+          {newItems.map(item => renderCard(item, true))}
         </>
       )}
     </MainScreenFrame>

@@ -55,6 +55,8 @@ export interface ApiVolunteerProfile {
   totalAssignments: number;
   schedulePreference?: SchedulePreference;
   preferredRole?: PreferredRole;
+  /** Role the office gave this volunteer (admin "Office Use") — their designation in the app. */
+  assignedRole?: string;
 }
 
 export interface UpdateVolunteerProfileInput {
@@ -91,17 +93,12 @@ export interface ApiAssignmentDetail {
   assignment: ApiAssignment;
   case: ApiAssignmentCase;
   pickup: { address?: string; area?: string; city?: string; state?: string; pincode?: string } | null;
-  contact: { name?: string; phone?: string; altPhone?: string } | null;
+  /** The family's contact on the case — the same details staff see on their task. */
+  contact: { name?: string; relation?: string; phone?: string; altPhone?: string } | null;
   caseManager: { name?: string; phone?: string } | null;
   timeline: Array<{ event: string; toStatus?: string; note?: string; at: string }>;
-}
-
-export interface OfflineBatchItem {
-  localId: string;
-  type: 'expense' | 'document_ref' | 'task_step';
-  caseId: string;
-  payload: Record<string, unknown>;
-  queuedAt?: number;
+  /** Documents and photos this volunteer uploaded on the case, newest first. */
+  myDocuments?: Array<{ _id: string; docType: string; docNo?: string; url?: string; fileName?: string; mimeType?: string; isProof?: boolean; createdAt: string }>;
 }
 
 // ─── API functions ───────────────────────────────────────────────────────────
@@ -163,11 +160,5 @@ export async function uploadAssignmentDocument(
     headers: { 'Content-Type': 'multipart/form-data' },
     timeout: 180000,
   });
-  return res.data;
-}
-
-/** POST /sync/offline-batch */
-export async function syncOfflineBatch(items: OfflineBatchItem[]): Promise<Record<string, any>> {
-  const res = await apiClient.post<Record<string, any>>(ENDPOINTS.SYNC.OFFLINE_BATCH, { items });
   return res.data;
 }

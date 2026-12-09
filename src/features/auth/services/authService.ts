@@ -5,6 +5,7 @@ import { USE_STATIC_DATA } from '../../../services/api/apiClient';
 import { secureStorage } from '../../../services/storage/secureStorage';
 import { navigationRef } from '../../../navigation/ref';
 import { pushNotificationService } from '../../../services/notifications/pushNotificationService';
+import { fetchVolunteerProfile } from '../../volunteer/services/volunteerApiService';
 
 const SESSION_KEY = 'moksha.session';
 
@@ -20,21 +21,6 @@ export interface OtpLoginResult {
   volunteer?: Record<string, any> | null;
 }
 
-/** The server has no such route yet (older deployment): use the general /auth route instead. */
-const isMissingRoute = (e: any) =>
-  e?.status === 404 && /route not found/i.test(String(e?.message ?? e?.data?.message ?? ''));
-
-/** Calls the volunteer sign-in route, falling back to the general one on a server without it. */
-const postWithFallback = async <T,>(primary: string, fallback: string, body: Record<string, any>) => {
-  try {
-    return await apiClient.post<T>(primary, body);
-  } catch (e) {
-    if (isMissingRoute(e)) {
-      return apiClient.post<T>(fallback, body);
-    }
-    throw e;
-  }
-};
 
 /** The user plus the volunteer code as the ID shown on Profile. */
 const staffFromResult = (result: OtpLoginResult) =>
@@ -45,6 +31,8 @@ const staffFromResult = (result: OtpLoginResult) =>
 class AuthService {
   /** The login kept in memory and on the phone: tokens and the staff user. */
   private session: OtpLoginResult | null = null;
+  /** Set while a dead login is being signed out, so it is done once and no new refresh is tried meanwhile. */
+  private expiring = false;
 
   private async persistSession(): Promise<void> {
     // Static data mode has no real login, so nothing is kept on the phone: the login screen shows every time.
@@ -60,7 +48,7 @@ class AuthService {
    * Staff login step 1: sends the 6-digit OTP (WhatsApp) to the registered mobile number.
    */
   async sendOtp(phone: string): Promise<{ message?: string }> {
-    const response = await postWithFallback(ENDPOINTS.VOLUNTEERS.SEND_OTP, ENDPOINTS.AUTH.SEND_OTP, { phone });
+    const response = await apiClient.post(ENDPOINTS.VOLUNTEERS.SEND_OTP, { phone });
     return { message: response.message };
   }
 
@@ -69,16 +57,15 @@ class AuthService {
    * so every later request is sent with it, and the tokens and staff details are returned.
    */
   async verifyOtp(phone: string, otp: string): Promise<OtpLoginResult> {
-    const response = await postWithFallback<OtpLoginResult>(ENDPOINTS.VOLUNTEERS.VERIFY_OTP, ENDPOINTS.AUTH.VERIFY_OTP, { phone, otp });
+    const response = await apiClient.post<OtpLoginResult>(ENDPOINTS.VOLUNTEERS.VERIFY_OTP, { phone, otp });
     return this.completeLogin(response.data, response.message);
   }
 
   /**
    * Volunteer sign-in with a password (POST /volunteers/auth/login): identifier is email or mobile.
-   * Falls back to the general /auth/login on a server that does not have the volunteer route yet.
    */
   async loginWithPassword(identifier: string, password: string): Promise<OtpLoginResult> {
-    const response = await postWithFallback<OtpLoginResult>(ENDPOINTS.VOLUNTEERS.LOGIN, ENDPOINTS.AUTH.LOGIN, { identifier, password });
+    const response = await apiClient.post<OtpLoginResult>(ENDPOINTS.VOLUNTEERS.LOGIN, { identifier, password });
     return this.completeLogin(response.data, response.message);
   }
 
@@ -159,7 +146,19 @@ class AuthService {
           throw error;
         }
       }
-      const profile = response.data;
+      // /users/me is the staff profile: a volunteer has no department or designation there. Those
+      // come from the volunteer profile — department is always "Volunteer", designation is the
+      // role the office assigned (or the role they asked for while registering).
+      const volunteer = await fetchVolunteerProfile().catch(() => null);
+      const profile = response.data
+        ? {
+            ...response.data,
+            department: 'Volunteer',
+            designation: volunteer?.assignedRole || volunteer?.preferredRole || 'Volunteer',
+            employeeId: response.data.employeeId || response.data.sathiId || volunteer?.code,
+            avatarUrl: response.data.avatarUrl || volunteer?.avatarUrl,
+          }
+        : null;
       if (profile && this.session) {
         setStaffFromApi(profile);
         this.session = { ...this.session, user: profile };
@@ -176,7 +175,7 @@ class AuthService {
    */
   async refreshTokens(): Promise<boolean> {
     const refreshToken = this.session?.refreshToken;
-    if (!this.session || !refreshToken) {
+    if (!this.session || !refreshToken || this.expiring) {
       return false;
     }
     try {
@@ -194,7 +193,11 @@ class AuthService {
       return true;
     } catch (error: any) {
       if (error?.status === 400 || error?.status === 401 || error?.status === 403) {
-        await this.expireSession();
+        // Not awaited: signing out calls the API too (device token), and those calls wait for this
+        // refresh to finish; awaiting here left every screen loading forever. Run it right after.
+        setTimeout(() => {
+          this.expireSession().catch(() => undefined);
+        }, 0);
       }
       return false;
     }
@@ -202,9 +205,17 @@ class AuthService {
 
   /** The saved login is no longer valid: clear it and send the user to the login screen. */
   private async expireSession(): Promise<void> {
-    await this.logout();
-    if (navigationRef.isReady()) {
-      navigationRef.reset({ index: 0, routes: [{ name: 'Login' }] });
+    if (this.expiring) {
+      return;
+    }
+    this.expiring = true;
+    try {
+      await this.logout();
+    } finally {
+      this.expiring = false;
+      if (navigationRef.isReady()) {
+        navigationRef.reset({ index: 0, routes: [{ name: 'Login' }] });
+      }
     }
   }
 

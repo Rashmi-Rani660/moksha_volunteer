@@ -14,7 +14,7 @@ import {
   ChevronRightIcon,
   RefreshIcon,
 } from '../../tasks/components/TaskIcons';
-import { useTaskViews } from '../../tasks/progress/store';
+import { useAssignments, useRefreshAssignmentsOnFocus } from '../../volunteer/assignmentsStore';
 import {
   BriefcaseIcon,
   BuildingIcon,
@@ -78,16 +78,18 @@ export const ProfileScreen: React.FC = () => {
   const { t } = useT();
   const { enabled, toggle } = useBackgroundMusic();
   const { language, setLanguage } = useLanguage();
-  const tasks = useTaskViews();
+  // The volunteer's numbers come from their case assignments (staff tasks are not theirs).
+  const { items: assignments } = useAssignments();
+  useRefreshAssignmentsOnFocus();
 
   const stats = useMemo(
     () => [
-      { key: 'total', label: 'Total Tasks', value: tasks.length, icon: (size: number) => <ClipboardCheckIcon size={size} color={BLUE} />, bg: '#DDE8FA' },
-      { key: 'done', label: 'Completed', value: tasks.filter(x => x.status === 'completed').length, icon: (size: number) => <CheckCircleIcon size={size} color="#1B7F3B" />, bg: '#D7EFDD' },
-      { key: 'progress', label: 'In Progress', value: tasks.filter(x => x.status === 'in_progress').length, icon: (size: number) => <RefreshIcon size={size} color="#E8801C" />, bg: '#FDE6CF' },
-      { key: 'overdue', label: 'Overdue', value: tasks.filter(x => x.status === 'overdue').length, icon: (size: number) => <AlertCircleIcon size={size} color={RED} />, bg: '#FBDADA' },
+      { key: 'total', label: 'Total Assignments', value: assignments.length, icon: (size: number) => <ClipboardCheckIcon size={size} color={BLUE} />, bg: '#DDE8FA' },
+      { key: 'done', label: 'Completed', value: assignments.filter(x => x.status === 'COMPLETED').length, icon: (size: number) => <CheckCircleIcon size={size} color="#1B7F3B" />, bg: '#D7EFDD' },
+      { key: 'progress', label: 'Accepted', value: assignments.filter(x => x.status === 'ACCEPTED').length, icon: (size: number) => <RefreshIcon size={size} color="#E8801C" />, bg: '#FDE6CF' },
+      { key: 'new', label: 'Awaiting Reply', value: assignments.filter(x => x.status === 'ASSIGNED').length, icon: (size: number) => <AlertCircleIcon size={size} color={RED} />, bg: '#FBDADA' },
     ],
-    [tasks],
+    [assignments],
   );
 
   const handleRowPress = (row: MenuRow) => {

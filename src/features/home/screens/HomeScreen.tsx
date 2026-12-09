@@ -45,7 +45,6 @@ const QUICK_ACTIONS: QuickAction[] = [
   { id: 'family', title: 'Staff Support', icon: 'family' },
   // Team chat and the staff / volunteer list, here for now (they open without a case).
   { id: 'messages', title: 'Messages', icon: 'messages' },
-  { id: 'media', title: 'Documents', icon: 'media' },
   { id: 'contacts', title: 'Contacts', icon: 'contacts' },
   // Team audio calls: call history and call recordings (here for now)
   { id: 'teamcalls', title: 'Audio Calls', icon: 'calls' },
@@ -154,9 +153,6 @@ export const HomeScreen: React.FC = () => {
     if (action.id === 'profile') {
       navigation.navigate('Profile');
       return;
-    }
-    if (action.id === 'media') {
-      navigation.navigate('SharedDocuments');
     }
   };
 
@@ -418,11 +414,13 @@ export const HomeScreen: React.FC = () => {
                     <Text
                       allowFontScaling={false}
                       numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.7}
                       style={[
                         styles.tileTitle,
                         {
-                          // Long titles ("Media & Evidence") step down so they never wrap on narrow phones.
-                          fontSize: fs(t(action.title).length > 14 ? 19 : 22),
+                          // Long titles ("My Assignments") step down, then shrink to fit: never cut or wrapped.
+                          fontSize: fs(t(action.title).length > 12 ? 19 : 22),
                           lineHeight: fs(28),
                           paddingHorizontal: s(24),
                         },
@@ -447,7 +445,7 @@ export const HomeScreen: React.FC = () => {
             onPress={handleLatestTaskPress}
             style={[
               styles.latestTaskCard,
-              { marginTop: s(2), borderRadius: s(16), paddingHorizontal: s(16), height: s(108) },
+              { marginTop: s(2), borderRadius: s(16), paddingHorizontal: s(16), paddingVertical: s(12), minHeight: s(108) },
             ]}
             accessibilityRole="button"
             accessibilityLabel={t('Latest Assignment')}
@@ -460,11 +458,11 @@ export const HomeScreen: React.FC = () => {
             >
               {renderIcon('tasks', s(40))}
             </View>
-            <View style={[styles.latestTaskBody, { marginLeft: s(26) }]}>
-              <Text allowFontScaling={false} style={[styles.cardTitle, { fontSize: fs(23.5), lineHeight: fs(30) }]}>
+            <View style={[styles.latestTaskBody, { marginLeft: s(22), marginRight: s(10) }]}>
+              <Text allowFontScaling={false} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={[styles.cardTitle, { fontSize: fs(23.5), lineHeight: fs(30) }]}>
                 {t('Latest Assignment')}
               </Text>
-              <Text allowFontScaling={false} numberOfLines={1} style={[styles.latestTaskText, { fontSize: fs(19.5), lineHeight: fs(25) }]}>
+              <Text allowFontScaling={false} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={[styles.latestTaskText, { fontSize: fs(19.5), lineHeight: fs(25) }]}>
                 {`${latestAssignment.case?.caseId ?? t('Case')}  •  ${t(ROLE_LABEL[latestAssignment.role] ?? latestAssignment.role)}`}
                 {latestAssignment.status === 'ASSIGNED' ? `  •  ${t('New')}` : ''}
               </Text>
@@ -475,7 +473,7 @@ export const HomeScreen: React.FC = () => {
                   <Line x1="8" y1="2.5" x2="8" y2="6.5" stroke="#1E56A0" strokeWidth={2} strokeLinecap="round" />
                   <Line x1="16" y1="2.5" x2="16" y2="6.5" stroke="#1E56A0" strokeWidth={2} strokeLinecap="round" />
                 </Svg>
-                <Text allowFontScaling={false} style={[styles.latestTaskMetaText, { fontSize: fs(18), marginLeft: s(8) }]}>
+                <Text allowFontScaling={false} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={[styles.latestTaskMetaText, { fontSize: fs(18), marginLeft: s(8), flexShrink: 1 }]}>
                   {Number.isNaN(latestAt) ? '-' : `${formatDate(latestAt)}  |  ${formatTime(latestAt)}`}
                 </Text>
               </View>

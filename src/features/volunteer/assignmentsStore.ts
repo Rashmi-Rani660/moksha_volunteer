@@ -57,6 +57,9 @@ export const clearAssignments = () => set({ items: [], loaded: false, loading: f
 apiClient.onAuthTokenChange(token => {
   if (!token) {
     clearAssignments();
+  } else if (!state.loaded) {
+    // A screen opened before the login was ready asked for nothing: load now, so it never spins forever
+    refreshAssignments();
   }
 });
 

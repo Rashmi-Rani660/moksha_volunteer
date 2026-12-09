@@ -218,8 +218,8 @@ export async function handleStaticRequest(method: string, rawUrl: string, data?:
   let match: RegExpMatchArray | null;
 
   // Auth
-  if (path === ENDPOINTS.AUTH.SEND_OTP) return ok({}, 'OTP sent successfully');
-  if (path === ENDPOINTS.AUTH.VERIFY_OTP) {
+  if (path === ENDPOINTS.AUTH.SEND_OTP || path === ENDPOINTS.VOLUNTEERS.SEND_OTP) return ok({}, 'OTP sent successfully');
+  if (path === ENDPOINTS.AUTH.VERIFY_OTP || path === ENDPOINTS.VOLUNTEERS.VERIFY_OTP) {
     return ok({ user: VOLUNTEER_USER, accessToken: 'static-access-token', refreshToken: 'static-refresh-token' }, 'OTP verified');
   }
   if (path === ENDPOINTS.AUTH.REFRESH_TOKEN) return ok({ accessToken: 'static-access-token', refreshToken: 'static-refresh-token' });
